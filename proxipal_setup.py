@@ -4,6 +4,7 @@ Created on Fri Oct  3 18:00:24 2025
 
 @author: smith.j
 """
+from __future__ import annotations  # allows `Path | None` hints on Python 3.9
 
 #!/usr/bin/env python3
 """
@@ -12,21 +13,38 @@ ProxiPal Setup Script
 - Copies admin/src/ProxiPal.py into app/python/ (if missing)
 - Copies admin/templates/* into app/templates/ (updates existing)
 - Detects dependencies from the copied script
-- Advises user on missing packages
+- Advises user on missing packages, and optionally installs them
 
 Added:
 - Prompts for research/dev when interactive (TTY)
 - Defaults to research when non-interactive
 - Research mode disables git push in this clone (pushurl + pre-push hook)
+- Workspace defaults to this clone's folder (app/ lives inside the clone)
+- Optional arguments for unattended use (e.g. by the ProxiPal installer):
+    --mode research|dev   skip the environment prompt
+    --path PATH           workspace location (default: this clone's folder)
+    --install-deps        pip install requirements.txt into this Python
+    --yes                 accept defaults for any remaining prompts
+  Run with no arguments for the original interactive behaviour.
 """
 
 import os
 import sys
+import argparse
 import importlib
 import ast
 from pathlib import Path
 import shutil
 import subprocess
+
+# Emoji in the output crash on Windows when output is redirected (cp1252).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+REPO_ROOT = Path(__file__).resolve().parent
 
 # ------------------------------
 # Git Environment Mode
@@ -141,9 +159,10 @@ def _set_dev_mode(repo_root: Path):
 #         _set_dev_mode(repo_root)
 #         print("Configured: development mode (git push enabled in this clone).")
 
-def configure_git_mode() -> str:
+def configure_git_mode(requested: str | None = None) -> str:
     """
     If this script is run inside a git clone:
+      - requested ("research"/"dev", from --mode): use it without prompting
       - interactive: prompt research/dev
       - non-interactive: default to research
     If not in a git repo: returns "research" and does nothing else.
@@ -156,7 +175,10 @@ def configure_git_mode() -> str:
     if not _is_git_repo(repo_root):
         return "research"
 
-    env = _prompt_env() if _interactive_tty() else "research"
+    if requested:
+        env = requested
+    else:
+        env = _prompt_env() if _interactive_tty() else "research"
 
     if env == "research":
         _set_research_mode(repo_root)
@@ -256,12 +278,26 @@ def copy_templates(src_dir: Path, dest_dir: Path):
 # ------------------------------
 # Dependency Checker
 # ------------------------------
+# Import names whose pip package name differs.
+PIP_NAMES = {
+    "sklearn": "scikit-learn",
+    "outliers": "outlier-utils",
+}
+
+# Needed by the notebooks (widgets, Jupyter kernel) but not imported by ProxiPal.py.
+NOTEBOOK_PACKAGES = ["ipywidgets", "ipykernel"]
+
+REQUIREMENTS_FILE = REPO_ROOT / "requirements.txt"
+
+
 def check_dependencies(packages):
     """
     Checks whether required packages are installed.
     Advises user on how to install missing ones.
+    Returns the list of missing import names.
     """
     print("\n🔍 Checking dependencies...\n")
+    importlib.invalidate_caches()
     missing = []
     for pkg in packages:
         try:
@@ -273,10 +309,41 @@ def check_dependencies(packages):
     if missing:
         print("\n⚠️ Missing dependencies detected:")
         for pkg in missing:
-            print(f"   pip install {pkg}")
-        print("\n💡 Please install these before running ProxiPal.\n")
+            print(f"   pip install {PIP_NAMES.get(pkg, pkg)}")
+        print(f"\n💡 Or install everything at once:  pip install -r \"{REQUIREMENTS_FILE}\"")
+        print("💡 Please install these before running ProxiPal.\n")
     else:
         print("\n🎉 All dependencies are installed!\n")
+    return missing
+
+
+def install_dependencies() -> bool:
+    """
+    pip-installs requirements.txt into the Python running this script.
+    Returns True on success.
+    """
+    if not REQUIREMENTS_FILE.exists():
+        print(f"⚠️ No requirements file found at {REQUIREMENTS_FILE}")
+        return False
+    print(f"\n📦 Installing packages from {REQUIREMENTS_FILE.name} into {sys.executable}\n")
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-r", str(REQUIREMENTS_FILE)]
+    )
+    if result.returncode != 0:
+        print("\n❌ Package installation failed (see messages above).")
+        return False
+    print("\n✅ Packages installed.")
+    return True
+
+
+def _ask(question: str, default: str, assume_yes: bool) -> str:
+    """input() that returns the default when --yes is set or no input is available."""
+    if assume_yes:
+        return default
+    try:
+        return input(question).strip()
+    except EOFError:
+        return default
 
 
 # # ------------------------------
@@ -347,19 +414,40 @@ def check_dependencies(packages):
 # ------------------------------
 # Main
 # ------------------------------
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Set up a ProxiPal workspace. Run with no arguments for interactive setup."
+    )
+    parser.add_argument("--mode", choices=["research", "dev"],
+                        help="git environment; skips the research/dev prompt")
+    parser.add_argument("--path", type=Path,
+                        help="workspace location (default: this clone's folder)")
+    parser.add_argument("--install-deps", action="store_true",
+                        help="pip install requirements.txt into the Python running this script")
+    parser.add_argument("--yes", action="store_true",
+                        help="accept defaults for any remaining prompts")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
     print("🚀 ProxiPal Setup\n")
 
     # Step 0: Configure git mode (research/dev)
-    # Interactive: prompt. Non-interactive: defaults to research.
-    env = configure_git_mode()
+    # --mode: use it. Interactive: prompt. Non-interactive: defaults to research.
+    env = configure_git_mode(args.mode)
 
     # Step 1: Ask user where to create workspace
-    # Research default: keep workspace out of the repo by default.
-    # Dev default: current working directory.
-    default_base = (Path.home() / "ProxiPal_Workspace") if env == "research" else Path.cwd()
-    answer = input(f"📁 Create or verify workspace here? ({default_base}) [Y/n]: ").strip().lower()
-    base_path = default_base if answer in ("", "y", "yes") else Path(input("Enter target path: ").strip()).expanduser().resolve()
+    # Default (both modes): this clone's folder, so app/ sits inside the clone.
+    default_base = REPO_ROOT
+    if args.path:
+        base_path = args.path.expanduser().resolve()
+    else:
+        answer = _ask(f"📁 Create or verify workspace here? ({default_base}) [Y/n]: ", "", args.yes).lower()
+        if answer in ("", "y", "yes"):
+            base_path = default_base
+        else:
+            base_path = Path(_ask("Enter target path: ", str(default_base), args.yes)).expanduser().resolve()
 
     # Step 2: Create directory structure (inside 'app/')
     proxipal_file = create_structure(base_path)
@@ -393,7 +481,7 @@ def main():
             "pandas",
             "numpy",
             "scipy",
-            "scikit-learn",
+            "sklearn",
             "pymannkendall",
             "outliers",
             "plotly",
@@ -401,15 +489,30 @@ def main():
             "seaborn",
             "rdmlpython"
         ]
+    required_packages = sorted(set(required_packages) | set(NOTEBOOK_PACKAGES))
 
-    # Step 6: Check package availability
-    check_dependencies(required_packages)
+    # Step 6: Check package availability (and optionally install)
+    missing = check_dependencies(required_packages)
+    if missing and not args.install_deps:
+        answer = _ask("📦 Install the missing packages now with pip? [y/N]: ", "n", args.yes).lower()
+        args.install_deps = answer in ("y", "yes")
+    install_failed = False
+    if missing and args.install_deps:
+        install_failed = not install_dependencies()
+        missing = check_dependencies(required_packages)
 
     # Step 7: Print next steps
-    print("✅ Setup complete.")
+    if install_failed:
+        print("⚠️ Setup finished, but package installation failed (see above).")
+    elif missing:
+        print("⚠️ Setup finished, but some packages are missing (see above).")
+    else:
+        print("✅ Setup complete.")
     print("➡️ Next steps:")
     print(f"   1. Navigate to: {proxipal_file.parent}")
-    print(f"   2. Run with:    python {proxipal_file.name}")
+    print( "   2. Start Jupyter: jupyter notebook   (or open a notebook in your editor)")
+    print( "   3. In a notebook:  from ProxiPal import *")
+    return 1 if (missing or install_failed) else 0
 
 
 
@@ -417,4 +520,4 @@ def main():
 # Entrypoint
 # ------------------------------
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -24,24 +24,34 @@ pip --version
 
 ## 🧰 2. Clone the Repository
 
-Clone the repository to any location:
+Clone the repository to any location. Naming the folder after the mode you will choose in step 3 makes clones easy to tell apart:
 
 ```bash
-git clone https://github.com/proxipal-pcr/proxipal.git
-cd proxipal
+git clone https://github.com/proxipal-pcr/proxipal.git proxipal-rm    # research mode
+# or
+git clone https://github.com/proxipal-pcr/proxipal.git proxipal-dev   # development mode
+cd proxipal-rm
 ```
 
 After cloning, the repository contains:
 
 ```
-proxipal/
-├── admin/              # Versioned source code and templates (Git-tracked)
+proxipal-rm/
+├── admin/              # Admin area: source, templates, notebooks, docs (Git-tracked)
+├── app/                # User workspace, with demo data and the report notebook
 ├── proxipal_setup.py   # Setup script
+├── requirements.txt    # Python dependencies
 ├── README.md
 └── LICENSE
 ```
 
 The presence of `admin/` is normal in **all clones**.
+
+### The `admin/` folder
+
+`admin/` is where the project admin stages files before releasing them to users in `app/`: new templates, notebooks, guides and documents, plus a backup copy of `ProxiPal.py` that the setup script restores if the one in `app/python/` is deleted.
+
+After installing, an admin may restrict access to `admin/` using their operating system's folder permissions. In an install with a permissioned `admin/`, only the admin should run `git pull` and the setup script.
 
 ---
 
@@ -63,6 +73,25 @@ development - Git push enabled. Intended for publishing code or notebooks.
 ```
 
 If the script is run **non-interactively**, it defaults to **research mode**.
+
+### Workspace location
+
+The script then asks where to create or verify the workspace. The default is the clone's own folder, so `app/` sits inside the clone; press Enter to accept it.
+
+### Options
+
+Run with no options for the interactive behaviour above. For unattended setup:
+
+```bash
+python proxipal_setup.py --mode research --yes --install-deps
+```
+
+| Option | Effect |
+|---|---|
+| `--mode research` / `--mode dev` | Skip the environment prompt |
+| `--path PATH` | Workspace location (default: the clone's folder) |
+| `--install-deps` | `pip install -r requirements.txt` into the Python running the script |
+| `--yes` | Accept defaults for any remaining prompts |
 
 ---
 
@@ -94,8 +123,7 @@ Behavior:
 
 - `git push` is **disabled** in this clone
 - Push is blocked even if an explicit GitHub URL is used
-- Workspace defaults **outside the repository** (e.g. `~/ProxiPal_Workspace`)
-- Prevents accidental publication of data, notebooks, or analysis artifacts
+- Prevents accidental publication of data, notebooks, or analysis artifacts in `app/`
 
 This mode is intended for day-to-day analytical work and is safe by default.
 
@@ -132,37 +160,39 @@ This ensures that only approved code and artifacts enter GitHub, while real data
 
 ## 📁 5. Workspace Layout
 
-The setup script creates a runtime workspace under `app/`:
+The runtime workspace is `app/`, inside the clone. The setup script creates any of these folders that are missing:
 
 ```
 app/
-├── data/        # User data (never pushed)
+├── data/        # User data (never pushed from research clones)
 ├── exports/     # Generated outputs
-├── python/      # Runtime ProxiPal.py
+├── python/      # Runtime ProxiPal.py and notebooks
 ├── quality/
 ├── samples/
 └── templates/
 ```
 
+The repository ships `app/` with **demo data, samples and templates** that show how to save data and set up files.
+
 Notes:
 
-- `app/python/ProxiPal.py` is a **runtime snapshot**
-- It is copied once from `admin/src/ProxiPal.py` if missing
-- It is **not kept in sync** with the admin source
-- Existing runtime files are never overwritten automatically
+- `app/python/ProxiPal.py` is the **runtime copy** used by the notebooks
+- If it is missing, the setup script restores it from `admin/src/ProxiPal.py`
+- The setup script never overwrites an existing runtime copy
+- Files under `app/` that ship with the repository are updated by `git pull`; if you have edited one, Git warns you before overwriting it
 
-Templates in `app/templates/` are updated **by filename only**; all other files are preserved.
+Templates in `app/templates/` are updated from `admin/templates/` **by filename** on every setup run; all other files are preserved.
 
 ---
 
 ## 📦 6. Dependencies
 
-The setup script inspects imports and reports missing packages.
+The setup script inspects imports, reports missing packages, and offers to install them.
 
-Install missing dependencies as needed, for example:
+To install everything yourself:
 
 ```bash
-pip install pandas numpy scipy scikit-learn pymannkendall outliers plotly matplotlib seaborn rdmlpython
+pip install -r requirements.txt
 ```
 
 ---
@@ -204,7 +234,7 @@ Your data and runtime files are preserved.
 - Development mode is for **publishing code**
 - Never enable push in a clone containing real data
 - Prefer clean clones for publication
-- `admin/` is always present; `app/` is always local
+- `admin/` is always present; `app/` sits inside the clone, and research mode keeps it from being pushed
 
 ---
 

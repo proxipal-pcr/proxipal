@@ -1,0 +1,21 @@
+# ProxiPal Python dependencies
+# Install with:  pip install -r requirements.txt
+
+# Used by ProxiPal.py
+pandas
+numpy
+scipy
+scikit-learn
+matplotlib
+seaborn
+plotly
+pymannkendall
+outlier-utils
+rdmlpython
+
+# Used by the notebooks
+ipywidgets
+ipykernel
+
+# Browser-based Jupyter (`jupyter notebook`); not needed for VS Code
+notebook
