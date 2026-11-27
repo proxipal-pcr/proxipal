@@ -1,0 +1,54 @@
+{
+  "name": "proxipal-vscode",
+  "displayName": "ProxiPal for VS Code",
+  "description": "Collapses code cells (not Markdown) in Jupyter notebooks, and sets up the ProxiPal window layout when a ProxiPal workspace opens.",
+  "version": "0.1.0",
+  "publisher": "proxipal",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/proxipal-pcr/proxipal" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Notebooks"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished", "onNotebook:jupyter-notebook"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "proxipal.collapseCodeCells", "title": "Collapse Code Cells", "category": "ProxiPal" },
+      { "command": "proxipal.expandCodeCells", "title": "Expand Code Cells", "category": "ProxiPal" },
+      { "command": "proxipal.openLayout", "title": "Open ProxiPal Layout", "category": "ProxiPal" }
+    ],
+    "configuration": {
+      "title": "ProxiPal",
+      "properties": {
+        "proxipal.collapseCodeCellsOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Collapse code cell inputs (not Markdown) automatically when a Jupyter notebook is opened."
+        },
+        "proxipal.landingNotebook": {
+          "type": "string",
+          "default": "",
+          "description": "Notebook to open when this workspace opens, relative to the workspace folder. Empty: no ProxiPal layout."
+        },
+        "proxipal.terminalFolder": {
+          "type": "string",
+          "default": ".",
+          "description": "Folder for the ProxiPal terminal, relative to the workspace folder."
+        },
+        "proxipal.openTerminalOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open a ProxiPal terminal when the workspace opens (only if landingNotebook is set)."
+        },
+        "proxipal.openChatOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the AI chat panel when the workspace opens (only if landingNotebook is set)."
+        }
+      }
+    }
+  }
+}

@@ -4,3 +4,6 @@ __pycache__/
 
 # Jupyter autosave checkpoints
 .ipynb_checkpoints/
+
+# Machine-specific VS Code settings (written by the installer)
+.vscode/settings.json

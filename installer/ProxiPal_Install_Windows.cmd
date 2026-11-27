@@ -31,8 +31,18 @@ Optional arguments (mainly for testing), e.g.
   ProxiPal_Install_Windows.cmd -Branch my-branch
   -InstallPath <folder>   -Mode research|dev   -Yes (accept all defaults)
   -RepoUrl <url>          -Branch <name>       -EnvName <conda env name>
+  -Editor own|vscode      skip the "how will you work" question
+  -NoLaunch               don't open VS Code at the end
   -TestFailAt <step>      simulate a failure after a step, to test rollback
-                          (miniforge, git, env, clone, setup)
+                          (miniforge, git, env, clone, setup, vscode, extensions)
+
+Then:
+  7. Asks how you will work with ProxiPal:
+       own    - your own editor / Jupyter; nothing more is installed
+       vscode - installs VS Code (per-user) if needed, the Python, Jupyter and
+                ProxiPal extensions, and opens ProxiPal.code-workspace
+     If the VS Code part fails, only the VS Code changes are undone;
+     ProxiPal stays installed.
 #>
 param(
     [string]$InstallPath,
@@ -41,6 +51,8 @@ param(
     [string]$Branch = 'main',
     [string]$EnvName = 'proxipal-env',
     [string]$PythonVersion = '3.12',
+    [ValidateSet('own', 'vscode')][string]$Editor,
+    [switch]$NoLaunch,
     [switch]$Yes,
     [string]$TestFailAt
 )
@@ -120,6 +132,23 @@ function Find-Miniforge {
         if (Test-Path (Join-Path $c 'Scripts\conda.exe')) { return (Resolve-Path $c).Path }
     }
     return $null
+}
+
+function Find-VSCode {
+    $cmd = Get-Command code.cmd -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($c in @((Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\bin\code.cmd'),
+                     (Join-Path $env:ProgramFiles 'Microsoft VS Code\bin\code.cmd'))) {
+        if (Test-Path $c) { return $c }
+    }
+    return $null
+}
+
+function Get-VSCodeExtensions([string]$Code) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { return @(& $Code --list-extensions 2>$null | ForEach-Object { "$_".Trim().ToLower() }) }
+    finally { $ErrorActionPreference = $old }
 }
 
 function Find-Git {
@@ -263,12 +292,30 @@ function Install-ProxiPal {
     } finally { Pop-Location }
     Test-Fail 'setup'
 
-    # --- Done
+    # ProxiPal itself is installed; from here on a failure never removes it.
     $script:Finished = $true
     Write-Step 'ProxiPal is installed'
     Write-Info "Folder:              $Target"
     Write-Info "Mode:                $Mode"
     Write-Info "Python environment:  $EnvName  ($Python)"
+
+    # --- 7. How will you work?
+    if (-not $Editor) {
+        Write-Step 'How do you want to work with ProxiPal?'
+        Write-Info '1 - My own editor, or Jupyter in the browser (nothing more is installed)'
+        Write-Info '2 - VS Code: installs VS Code if needed and opens a ready-made ProxiPal workspace'
+        $e = Read-Answer '    Choose 1 or 2 [1]' '1'
+        $Editor = if ($e.Trim() -eq '2') { 'vscode' } else { 'own' }
+    }
+    if ($Editor -eq 'vscode') {
+        if (Install-VSCodeRoute $Target $Python) { return 0 }
+        Write-Info 'Continuing without VS Code.'
+    }
+    Write-OwnEditorHelp $Target $EnvName $EnvDir
+    return 0
+}
+
+function Write-OwnEditorHelp([string]$Target, [string]$EnvName, [string]$EnvDir) {
     Write-Host ''
     Write-Info 'To start ProxiPal in Jupyter:'
     Write-Info "  1. Open 'Miniforge Prompt' from the Start menu"
@@ -276,7 +323,79 @@ function Install-ProxiPal {
     Write-Info "  3. cd `"$Target\app\python`""
     Write-Info '  4. jupyter notebook'
     Write-Info "Or point your own editor at the Python in $EnvDir"
-    return 0
+}
+
+# VS Code, its extensions and the workspace. Has its own rollback, so a
+# failure here undoes only these changes and leaves ProxiPal installed.
+function Install-VSCodeRoute([string]$Target, [string]$Python) {
+    $undo = New-Object System.Collections.ArrayList
+    try {
+        Write-Step 'VS Code'
+        $code = Find-VSCode
+        if ($code) {
+            Write-Info "Found VS Code: $code"
+        } else {
+            $exe = Save-Download 'https://update.code.visualstudio.com/latest/win32-x64-user/stable' 'VSCodeUserSetup-x64.exe'
+            $vsRoot = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code'
+            Write-Info 'Installing VS Code for the current user...'
+            [void]$undo.Add([pscustomobject]@{ What = 'uninstall VS Code'; Action = ({
+                $un = Join-Path $vsRoot 'unins000.exe'
+                if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -Wait }
+            }.GetNewClosure()) })
+            $proc = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /MERGETASKS=!runcode' -Wait -PassThru
+            Remove-Item -Force $exe -ErrorAction SilentlyContinue
+            $code = Find-VSCode
+            if ($proc.ExitCode -ne 0 -or -not $code) { throw "VS Code installation failed (exit code $($proc.ExitCode))." }
+            Write-Info "VS Code installed: $code"
+        }
+        Test-Fail 'vscode'
+
+        Write-Step 'VS Code extensions'
+        $before = Get-VSCodeExtensions $code
+        $vsix = Join-Path $Target 'installer\vscode\proxipal-vscode.vsix'
+        Invoke-Native $code @('--install-extension', 'ms-python.python') 'Installing the Python extension'
+        Invoke-Native $code @('--install-extension', 'ms-toolsai.jupyter') 'Installing the Jupyter extension'
+        Invoke-Native $code @('--install-extension', $vsix, '--force') 'Installing the ProxiPal extension'
+        $added = Get-VSCodeExtensions $code | Where-Object { $before -notcontains $_ }
+        foreach ($x in $added) {
+            $c = $code; $id = $x
+            [void]$undo.Add([pscustomobject]@{ What = "uninstall extension $id"; Action = ({ & $c --uninstall-extension $id 2>&1 | Out-Host }.GetNewClosure()) })
+        }
+        Test-Fail 'extensions'
+
+        Write-Step 'ProxiPal workspace'
+        # Machine-specific settings stay out of git (.vscode/settings.json is ignored).
+        $vsDir = Join-Path $Target '.vscode'
+        if (-not (Test-Path $vsDir)) {
+            New-Item -ItemType Directory -Path $vsDir | Out-Null
+            $d = $vsDir
+            [void]$undo.Add([pscustomobject]@{ What = "remove $d"; Action = ({ if (Test-Path $d) { Remove-Item -Recurse -Force $d } }.GetNewClosure()) })
+        }
+        $json = @{ 'python.defaultInterpreterPath' = $Python } | ConvertTo-Json
+        [IO.File]::WriteAllText((Join-Path $vsDir 'settings.json'), $json, (New-Object Text.UTF8Encoding $false))
+        $ws = Join-Path $Target 'ProxiPal.code-workspace'
+        if (-not (Test-Path $ws)) { throw "Workspace file not found: $ws" }
+        Write-Info "Workspace: $ws"
+        Write-Info 'Double-click this file any time to open ProxiPal in VS Code.'
+
+        if (-not $NoLaunch) {
+            Write-Info 'Opening VS Code... (if asked whether you trust the authors, choose Yes)'
+            Invoke-Native $code @($ws) 'Opening VS Code'
+        }
+        return $true
+    } catch {
+        Write-Host ''
+        Write-Host "ERROR (VS Code setup): $($_.Exception.Message)" -ForegroundColor Red
+        if ($undo.Count -gt 0) {
+            Write-Step 'Undoing the VS Code changes (ProxiPal stays installed)'
+            for ($i = $undo.Count - 1; $i -ge 0; $i--) {
+                $u = $undo[$i]
+                try { Write-Info "Undo: $($u.What)"; & $u.Action }
+                catch { Write-Warn "Could not undo '$($u.What)': $($_.Exception.Message)" }
+            }
+        }
+        return $false
+    }
 }
 
 # ---------------------------------------------------------------- main
