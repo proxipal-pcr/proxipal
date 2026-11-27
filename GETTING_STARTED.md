@@ -35,13 +35,13 @@ After cloning, the repository contains:
 
 ```
 proxipal/
-├── developer/          # Versioned source code and templates (Git-tracked)
+├── admin/              # Versioned source code and templates (Git-tracked)
 ├── proxipal_setup.py   # Setup script
 ├── README.md
 └── LICENSE
 ```
 
-The presence of `developer/` is normal in **all clones**.
+The presence of `admin/` is normal in **all clones**.
 
 ---
 
@@ -147,8 +147,8 @@ app/
 Notes:
 
 - `app/python/ProxiPal.py` is a **runtime snapshot**
-- It is copied once from `developer/src/ProxiPal.py` if missing
-- It is **not kept in sync** with the developer source
+- It is copied once from `admin/src/ProxiPal.py` if missing
+- It is **not kept in sync** with the admin source
 - Existing runtime files are never overwritten automatically
 
 Templates in `app/templates/` are updated **by filename only**; all other files are preserved.
@@ -204,7 +204,7 @@ Your data and runtime files are preserved.
 - Development mode is for **publishing code**
 - Never enable push in a clone containing real data
 - Prefer clean clones for publication
-- `developer/` is always present; `app/` is always local
+- `admin/` is always present; `app/` is always local
 
 ---
 

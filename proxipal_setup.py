@@ -9,8 +9,8 @@ Created on Fri Oct  3 18:00:24 2025
 """
 ProxiPal Setup Script
 - Prepares app/ workspace directory structure
-- Copies developer/src/ProxiPal.py into app/python/ (if missing)
-- Copies developer/templates/* into app/templates/ (updates existing)
+- Copies admin/src/ProxiPal.py into app/python/ (if missing)
+- Copies admin/templates/* into app/templates/ (updates existing)
 - Detects dependencies from the copied script
 - Advises user on missing packages
 
@@ -238,7 +238,7 @@ def detect_external_imports(file_path: Path):
 
 def copy_templates(src_dir: Path, dest_dir: Path):
     """
-    Copies all files from developer/templates/ into app/templates/.
+    Copies all files from admin/templates/ into app/templates/.
     Existing files are overwritten with latest versions.
     """
     if not src_dir.exists():
@@ -298,8 +298,8 @@ def check_dependencies(packages):
 #     proxipal_file = create_structure(base_path)
 #     app_path = base_path / "app"
 
-#     # Step 3: Copy ProxiPal.py from developer/src/ if needed
-#     repo_src = Path(__file__).parent / "developer" / "src" / "ProxiPal.py"
+#     # Step 3: Copy ProxiPal.py from admin/src/ if needed
+#     repo_src = Path(__file__).parent / "admin" / "src" / "ProxiPal.py"
 #     if not proxipal_file.exists():
 #         if repo_src.exists():
 #             print(f"\n📄 Copying {repo_src.name} from {repo_src.parent} to {proxipal_file.parent}")
@@ -311,7 +311,7 @@ def check_dependencies(packages):
 #         print(f"\nℹ️ {proxipal_file.name} already exists in workspace; leaving it unchanged.")
 
 #     # Step 4: Copy templates
-#     templates_src = Path(__file__).parent / "developer" / "templates"
+#     templates_src = Path(__file__).parent / "admin" / "templates"
 #     templates_dest = app_path / "templates"
 #     copy_templates(templates_src, templates_dest)
 
@@ -365,8 +365,8 @@ def main():
     proxipal_file = create_structure(base_path)
     app_path = base_path / "app"
 
-    # Step 3: Copy ProxiPal.py from developer/src/ if needed
-    repo_src = Path(__file__).parent / "developer" / "src" / "ProxiPal.py"
+    # Step 3: Copy ProxiPal.py from admin/src/ if needed
+    repo_src = Path(__file__).parent / "admin" / "src" / "ProxiPal.py"
     if not proxipal_file.exists():
         if repo_src.exists():
             print(f"\n📄 Copying {repo_src.name} from {repo_src.parent} to {proxipal_file.parent}")
@@ -378,7 +378,7 @@ def main():
         print(f"\nℹ️ {proxipal_file.name} already exists in workspace; leaving it unchanged.")
 
     # Step 4: Copy templates
-    templates_src = Path(__file__).parent / "developer" / "templates"
+    templates_src = Path(__file__).parent / "admin" / "templates"
     templates_dest = app_path / "templates"
     copy_templates(templates_src, templates_dest)
 
