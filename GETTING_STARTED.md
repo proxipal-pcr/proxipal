@@ -5,6 +5,18 @@ This guide explains how to set up your environment safely and how to choose the 
 
 ---
 
+## ⚡ Quick install (Windows)
+
+Instead of steps 1–3 below, you can let the installer do everything:
+
+1. Download [`installer/ProxiPal_Install_Windows.cmd`](https://github.com/proxipal-pcr/proxipal/raw/main/installer/ProxiPal_Install_Windows.cmd) (if it opens as text in your browser, right-click the link and choose **Save link as…**).
+2. Double-click it. If Windows shows "Windows protected your PC", click **More info → Run anyway**.
+3. Enter an install folder and a mode (research is the default).
+
+The installer installs Miniforge (Python) and Git for your user if they are missing, creates a `proxipal-env` Python environment, clones ProxiPal into `<install folder>\proxipal-rm` (or `proxipal-dev`), and runs the setup script. No administrator rights are needed. If any step fails, it removes what it created and you can follow the steps below instead. A log is saved in your `%TEMP%` folder.
+
+---
+
 ## 📦 1. Prerequisites
 
 Before you begin, make sure you have:
