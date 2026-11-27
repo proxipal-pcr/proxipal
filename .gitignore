@@ -1,0 +1,6 @@
+# Python bytecode cache (regenerated on every run, Python-version specific)
+__pycache__/
+*.py[cod]
+
+# Jupyter autosave checkpoints
+.ipynb_checkpoints/
