@@ -4,6 +4,7 @@ Created on Mon Apr 17 14:02:26 2023
 
 @author: smith.j
 """
+from __future__ import annotations
 import os
 import sys
 from pathlib import Path
@@ -12,14 +13,13 @@ import re
 import uuid
 from io import StringIO
 from datetime import datetime
-from typing import Tuple, Optional, Literal, List, Dict, Union
-# from typing import Union
-# from typing import Dict
-# from typing import List
+from typing import Tuple, Optional, Literal, List, Dict, Union, Callable, Sequence
 import contextlib
 import io
 from contextlib import contextmanager
 from itertools import combinations
+import warnings
+
 
 import pandas as pd
 import numpy as np
@@ -46,7 +46,6 @@ from matplotlib.lines import Line2D
 import seaborn as sns
 
 import rdmlpython as rdml
-# import warnings
 # import qgrid
 
 now = datetime.now()
@@ -1456,66 +1455,161 @@ def create_master_table(match_type: str = 'TS') -> dict:
     return master_dict
 
 
-def batch_py_metatables(eds2txt_match_dict: dict, eds2csv_match_dict: dict, 
-                        df_pivot_slice: str = None, calc_all_models: bool = True) -> None:
+# def batch_py_metatables(eds2txt_match_dict: dict, eds2csv_match_dict: dict, 
+#                         df_pivot_slice: str = None, calc_all_models: bool = True,
+#                         rdml_check: bool = True) -> None:
+#     """
+#     Given two dictionaries that match EDS files to txt and csv files respectively, this function
+#     processes each matched file set in a batch.
+#     eds2txt_match_dict: dictionary that maps EDS files to txt files.
+#     eds2csv_match_dict: dictionary that maps EDS files to csv files.
+#     df_pivot_slice: optional string to specify which slice of df_pivot to process.
+#                          Format: 'start:end' or 'start:' (e.g., '15:18' or '15:')
+#                          If None, processes all rows.
+#     calc_all_models: Will fit all models from calc_py_metatable_all_models() against many conditions. 
+#     WARNING. These calculations can lead to vey long processing times ~10min per experiment.
+    
+#     The function iterates over each file set, checks if the txt and csv files exist for the path_key,
+#     and if they do, it tries to create a data metatable and calculate standard deviations using linear regression.
+#     If the files don't exist or if the processing fails due to FileNotFoundError, an appropriate message is printed.
+#     """
+    
+#     # Generate pivot dataframe from the matched filenames
+#     df_pivot = review_matched_filenames(eds2txt_match_dict, eds2csv_match_dict)
+    
+#     # Get list of paths based on df_pivot_slice parameter
+#     if df_pivot_slice is not None:
+#         try:
+#             # Parse the slice string
+#             slice_parts = df_pivot_slice.split(':')
+#             start = int(slice_parts[0]) if slice_parts[0] else None
+#             end = int(slice_parts[1]) if slice_parts[1] else None
+#             paths = df_pivot['path_key'].tolist()[start:end]
+#         except (ValueError, IndexError):
+#             print(f"Invalid df_pivot_slice format: {df_pivot_slice}. Processing all rows.")
+#             paths = df_pivot['path_key'].tolist()
+#     else:
+#         paths = df_pivot['path_key'].tolist()
+    
+#     # Iterate over the selected paths
+#     for path in paths:
+#         # Check if both 'txt' and 'csv' files exist for the given 'path_key'
+#         if (df_pivot.loc[df_pivot['path_key'] == path, ['txt', 'csv']].all(axis=1)).any():
+#             try:
+#                 # If they exist, try to create a data metatable and calculate standard deviations
+#                 create_data_metatable(eds2txt_match_dict, eds2csv_match_dict, path)                
+#                 path_csv = data_folder / (path + '.csv')
+#                 path_metatable = path_csv.parent / 'exports/metatable.csv'
+#                 metatable = pd.read_csv(path_metatable, low_memory = False)
+                
+#                 if calc_all_models:
+#                     # Suppress print statements from calc_py_metatable_all_models
+#                     with contextlib.redirect_stdout(io.StringIO()):
+#                         calc_py_metatable_all_models(metatable, rdml_check=rdml_check, export=True)
+                        
+#                 print(path, 'processed')
+#             except FileNotFoundError:
+#                 # If processing fails, print an error message
+#                 print(path, 'create_data_metatable() or calc_py_metatable_all_models() failed')
+#         else:
+#             # If 'txt' and 'csv' files do not exist, print an error message
+#             print(path, 'is missing, or mislabeled, an eds, txt, or csv file and cannot be processed')
+            
+#     return None
+
+def batch_py_metatables(                # new version 3/3/26
+    eds2txt_match_dict: dict,
+    eds2csv_match_dict: dict,
+    df_pivot_slice: str = None,
+    experiment_index_list: list[int] | None = None,
+    calc_all_models: bool = True,
+    rdml_check: bool = True
+) -> None:
     """
     Given two dictionaries that match EDS files to txt and csv files respectively, this function
     processes each matched file set in a batch.
-    eds2txt_match_dict: dictionary that maps EDS files to txt files.
-    eds2csv_match_dict: dictionary that maps EDS files to csv files.
-    df_pivot_slice: optional string to specify which slice of df_pivot to process.
-                         Format: 'start:end' or 'start:' (e.g., '15:18' or '15:')
-                         If None, processes all rows.
-    calc_all_models: Will fit all models from calc_py_metatable_all_models() against many conditions. 
-    WARNING. These calculations can lead to vey long processing times ~10min per experiment.
-    
-    The function iterates over each file set, checks if the txt and csv files exist for the path_key,
-    and if they do, it tries to create a data metatable and calculate standard deviations using linear regression.
-    If the files don't exist or if the processing fails due to FileNotFoundError, an appropriate message is printed.
+
+    Parameters
+    ----------
+    eds2txt_match_dict : dict
+        Maps EDS files to txt files.
+    eds2csv_match_dict : dict
+        Maps EDS files to csv files.
+    df_pivot_slice : str, optional
+        Legacy selection mechanism. Format: 'start:end' or 'start:' or ':end' (e.g., '15:18', '15:', ':10').
+        If provided and experiment_index_list is None, it will be used to select experiments by slice.
+    experiment_index_list : list[int] | None, optional
+        New selection mechanism. Explicit list of df_pivot row indices to process (e.g., [14, 15, 8, 64]).
+        If provided, it overrides df_pivot_slice.
+    calc_all_models : bool, default=True
+        If True, runs calc_py_metatable_all_models() (slow).
+        If False, only creates metatable.csv for each experiment (and does not run model fitting).
+    rdml_check : bool, default=True
+        Passed to calc_py_metatable_all_models(); controls RDML requirement.
+
+    Notes
+    -----
+    - experiment_index_list indices refer to the order of df_pivot['path_key'].tolist().
+    - Indices outside [0, len(df_pivot)-1] are ignored.
     """
-    
+
     # Generate pivot dataframe from the matched filenames
     df_pivot = review_matched_filenames(eds2txt_match_dict, eds2csv_match_dict)
-    
-    # Get list of paths based on df_pivot_slice parameter
-    if df_pivot_slice is not None:
+    paths_all = df_pivot["path_key"].tolist()
+
+    # Select paths
+    if experiment_index_list is not None:
+        # Use explicit indices (override slice)
+        valid_idx = [i for i in experiment_index_list if isinstance(i, int) and 0 <= i < len(paths_all)]
+        # De-duplicate while preserving order
+        seen = set()
+        valid_idx = [i for i in valid_idx if not (i in seen or seen.add(i))]
+        paths = [paths_all[i] for i in valid_idx]
+
+    elif df_pivot_slice is not None:
+        # Legacy slice support
         try:
-            # Parse the slice string
-            slice_parts = df_pivot_slice.split(':')
+            slice_parts = df_pivot_slice.split(":")
+            if len(slice_parts) != 2:
+                raise ValueError("Slice must be 'start:end' or 'start:' or ':end'")
             start = int(slice_parts[0]) if slice_parts[0] else None
             end = int(slice_parts[1]) if slice_parts[1] else None
-            paths = df_pivot['path_key'].tolist()[start:end]
-        except (ValueError, IndexError):
+            paths = paths_all[start:end]
+        except (ValueError, IndexError, TypeError):
             print(f"Invalid df_pivot_slice format: {df_pivot_slice}. Processing all rows.")
-            paths = df_pivot['path_key'].tolist()
+            paths = paths_all
+
     else:
-        paths = df_pivot['path_key'].tolist()
-    
+        paths = paths_all
+
     # Iterate over the selected paths
     for path in paths:
         # Check if both 'txt' and 'csv' files exist for the given 'path_key'
-        if (df_pivot.loc[df_pivot['path_key'] == path, ['txt', 'csv']].all(axis=1)).any():
+        if (df_pivot.loc[df_pivot["path_key"] == path, ["txt", "csv"]].all(axis=1)).any():
             try:
-                # If they exist, try to create a data metatable and calculate standard deviations
-                create_data_metatable(eds2txt_match_dict, eds2csv_match_dict, path)                
-                path_csv = data_folder / (path + '.csv')
-                path_metatable = path_csv.parent / 'exports/metatable.csv'
-                metatable = pd.read_csv(path_metatable, low_memory = False)
-                
+                # Create base metatable
+                create_data_metatable(eds2txt_match_dict, eds2csv_match_dict, path)
+                path_csv = data_folder / (path + ".csv")
+                path_metatable = path_csv.parent / "exports" / "metatable.csv"
+                metatable = pd.read_csv(path_metatable, low_memory=False)
+
                 if calc_all_models:
                     # Suppress print statements from calc_py_metatable_all_models
                     with contextlib.redirect_stdout(io.StringIO()):
-                        calc_py_metatable_all_models(metatable, rdml_check=True, export=True)
-                        
-                print(path, 'processed')
+                        calc_py_metatable_all_models(metatable, rdml_check=rdml_check, export=True)
+
+                print(path, "processed")
+
             except FileNotFoundError:
-                # If processing fails, print an error message
-                print(path, 'create_data_metatable() or calc_py_metatable_all_models() failed')
+                print(path, "create_data_metatable() or calc_py_metatable_all_models() failed")
+            except Exception as e:
+                print(path, "failed:", repr(e))
+
         else:
-            # If 'txt' and 'csv' files do not exist, print an error message
-            print(path, 'is missing, or mislabeled, an eds, txt, or csv file and cannot be processed')
-            
+            print(path, "is missing, or mislabeled, an eds, txt, or csv file and cannot be processed")
+
     return None
+
 
 # # Process all rows (original behavior)
 # batch_py_metatables(eds2txt_match_dict, eds2csv_match_dict)
@@ -2305,7 +2399,7 @@ def add_py_known_conc(df):
 def extract_experiment_tables(df, filepath_csv, quant_model='SLR', threshold_type='ct', 
                             transform_x='log10(x)', std0_status='exc_std0', 
                             simple_headers=False, sample_type='standards',
-                            custom_columns=None):
+                            custom_columns=None, require_rdml=True):
     """
     Extract experiment tables from the metatable with support for standards, samples, and wells.
     
@@ -2375,7 +2469,7 @@ def extract_experiment_tables(df, filepath_csv, quant_model='SLR', threshold_typ
             'tm', 'rep_id', 'dilution', 'usr_raw_ng/L',
             f"{quant_model}; {transform_x}; {std0_status}; {threshold_type}; raw_ng/L",
             f"{quant_model}; {transform_x}; {std0_status}; {threshold_type}; mean_ng/L",
-            "calibrator"
+            "calibrator", 'usr_comments'
         ]
         
         # Check for missing columns
@@ -2441,8 +2535,13 @@ def extract_experiment_tables(df, filepath_csv, quant_model='SLR', threshold_typ
             col_list = custom_columns
         else:
             # Include extra relevant cols
-            col_list = ['rdml_indiv PCR eff', 'rdml_mean PCR eff', 'py_known_conc', 
-                        'py_known_conc_log10', threshold_mean] + col_list
+            # col_list = ['rdml_indiv PCR eff', 'rdml_mean PCR eff', 'py_known_conc', 
+            #             'py_known_conc_log10', threshold_mean] + col_list
+            base_cols = ['py_known_conc', 'py_known_conc_log10', threshold_mean]
+            if require_rdml:
+                base_cols = ['rdml_indiv PCR eff', 'rdml_mean PCR eff'] + base_cols
+            col_list = base_cols + col_list
+
 
         # Check col_list in df
         missing_cols = set(col_list) - set(exp_df.columns)
@@ -3946,68 +4045,162 @@ def build_qc_df(df: pd.DataFrame, sample_id: list = None, stdev_range: int = 2) 
 # qc_df = build_qc_df(df, sample_id = ['NFL-QC-H'], stdev_range = 2)
 
 
-def process_qc_data(qc_df, py_metatable):
+# def process_qc_data(qc_df, py_metatable):
+#     """
+#     Process QC data and identify failures based on standard deviation ranges.
+#     Uses mean values from qc_df to evaluate failures for both raw and mean ng/L values.
+    
+#     Parameters:
+#     qc_df (pd.DataFrame): DataFrame containing QC information
+#     py_metatable (pd.DataFrame): DataFrame containing measurement data with dilution column
+    
+#     Returns:
+#     pd.DataFrame: Updated QC DataFrame with fail values
+#     """
+#     # Create a copy of the input DataFrame to avoid modifying the original
+#     qc_df = qc_df.copy()
+    
+#     # def parse_range(range_str):
+#     #     """Extract min and max values from range string '[min, max]'"""
+#     #     return [float(x) for x in range_str.strip('[]').split(',')]
+    
+#     def calculate_deviations(value, mean, std):
+#         """Calculate number of standard deviations from mean"""
+#         return abs(value - mean) / std
+    
+#     def check_failures(sample_data, mean_val, std_val, value_column):
+#         """Check for failures in a specific value column"""
+#         fails = []
+#         for pos_idx, pos_row in sample_data.iterrows():
+#             value = pos_row[value_column]
+#             position = pos_row['position']
+            
+#             # Check if value is outside the acceptable range defined by mean ± 2*std
+#             if (value < (mean_val - 2*std_val)) or (value > (mean_val + 2*std_val)):
+#                 dev_calc = calculate_deviations(value, mean_val, std_val)
+#                 fail_str = f"[{position};{value:.0f};{dev_calc:.2f}]"
+#                 fails.append(fail_str)
+#         return fails
+    
+#     # Process each QC sample
+#     for idx, row in qc_df.iterrows():
+#         sample_id = row['sample_id']
+#         mean_val = row['mean']
+#         std_val = row['stdev']
+        
+#         # Filter py_metatable for current sample_id and dilution
+#         sample_data = py_metatable[
+#             (py_metatable['sample_id'] == sample_id) & 
+#             (py_metatable['dilution'] == 10)
+#         ]
+        
+#         # Check raw values
+#         raw_fails = check_failures(sample_data, mean_val, std_val, 
+#                                  'SLR; log10(x); exc_std0; ct; raw_ng/L')
+#         if raw_fails:
+#             qc_df.at[idx, 'fail raw_ng/L'] = '; '.join(raw_fails)
+            
+#         # Check mean values
+#         mean_fails = check_failures(sample_data, mean_val, std_val,
+#                                   'SLR; log10(x); exc_std0; ct; mean_ng/L')
+#         if mean_fails:
+#             qc_df.at[idx, 'fail mean_ng/L'] = ', '.join(mean_fails)
+    
+#     return qc_df
+
+def process_qc_data(qc_df, py_metatable, stdev_range=2, dilution_value=10):
     """
     Process QC data and identify failures based on standard deviation ranges.
     Uses mean values from qc_df to evaluate failures for both raw and mean ng/L values.
-    
+
     Parameters:
-    qc_df (pd.DataFrame): DataFrame containing QC information
-    py_metatable (pd.DataFrame): DataFrame containing measurement data with dilution column
-    
+    qc_df (pd.DataFrame): DataFrame containing QC information (expects columns: sample_id, mean, stdev)
+    py_metatable (pd.DataFrame): DataFrame containing measurement data with dilution/position and value columns
+    stdev_range (float): Multiplier for the stdev range (e.g., 2 for mean ± 2*stdev)
+    dilution_value (int|float|str): Dilution filter value (default 10)
+
     Returns:
     pd.DataFrame: Updated QC DataFrame with fail values
     """
-    # Create a copy of the input DataFrame to avoid modifying the original
     qc_df = qc_df.copy()
-    
-    def parse_range(range_str):
-        """Extract min and max values from range string '[min, max]'"""
-        return [float(x) for x in range_str.strip('[]').split(',')]
-    
+
     def calculate_deviations(value, mean, std):
         """Calculate number of standard deviations from mean"""
+        if std == 0 or pd.isna(std):
+            return float("inf")
         return abs(value - mean) / std
-    
+
     def check_failures(sample_data, mean_val, std_val, value_column):
         """Check for failures in a specific value column"""
         fails = []
-        for pos_idx, pos_row in sample_data.iterrows():
+
+        # Guard bad stats
+        if pd.isna(mean_val) or pd.isna(std_val) or std_val == 0:
+            return fails
+
+        low = mean_val - stdev_range * std_val
+        high = mean_val + stdev_range * std_val
+
+        for _, pos_row in sample_data.iterrows():
             value = pos_row[value_column]
             position = pos_row['position']
-            
-            # Check if value is outside the acceptable range defined by mean ± 2*std
-            if (value < (mean_val - 2*std_val)) or (value > (mean_val + 2*std_val)):
+
+            if pd.isna(value):
+                continue
+
+            if (value < low) or (value > high):
                 dev_calc = calculate_deviations(value, mean_val, std_val)
                 fail_str = f"[{position};{value:.0f};{dev_calc:.2f}]"
                 fails.append(fail_str)
+
         return fails
-    
+
+    # Coerce dilution to numeric when possible to avoid "10" vs 10 mismatches
+    py_meta = py_metatable.copy()
+    if 'dilution' in py_meta.columns:
+        py_meta['dilution_num'] = pd.to_numeric(py_meta['dilution'], errors='coerce')
+        dil_num = pd.to_numeric(pd.Series([dilution_value]), errors='coerce').iloc[0]
+        use_numeric_dilution = not pd.isna(dil_num) and py_meta['dilution_num'].notna().any()
+    else:
+        use_numeric_dilution = False
+
     # Process each QC sample
     for idx, row in qc_df.iterrows():
         sample_id = row['sample_id']
         mean_val = row['mean']
         std_val = row['stdev']
-        
-        # Filter py_metatable for current sample_id and dilution
-        sample_data = py_metatable[
-            (py_metatable['sample_id'] == sample_id) & 
-            (py_metatable['dilution'] == 10)
-        ]
-        
+
+        if use_numeric_dilution:
+            sample_data = py_meta[
+                (py_meta['sample_id'] == sample_id) &
+                (py_meta['dilution_num'] == dil_num)
+            ]
+        else:
+            sample_data = py_meta[
+                (py_meta['sample_id'] == sample_id) &
+                (py_meta['dilution'] == dilution_value)
+            ]
+
         # Check raw values
-        raw_fails = check_failures(sample_data, mean_val, std_val, 
-                                 'SLR; log10(x); exc_std0; ct; raw_ng/L')
+        raw_fails = check_failures(
+            sample_data, mean_val, std_val,
+            'SLR; log10(x); exc_std0; ct; raw_ng/L'
+        )
         if raw_fails:
             qc_df.at[idx, 'fail raw_ng/L'] = '; '.join(raw_fails)
-            
+
         # Check mean values
-        mean_fails = check_failures(sample_data, mean_val, std_val,
-                                  'SLR; log10(x); exc_std0; ct; mean_ng/L')
+        mean_fails = check_failures(
+            sample_data, mean_val, std_val,
+            'SLR; log10(x); exc_std0; ct; mean_ng/L'
+        )
         if mean_fails:
-            qc_df.at[idx, 'fail mean_ng/L'] = ', '.join(mean_fails)
-    
+            qc_df.at[idx, 'fail mean_ng/L'] = '; '.join(mean_fails)
+
     return qc_df
+
+
+
 
 
 def calc_PL_metrics(y_true: np.ndarray, y_pred: np.ndarray, 
@@ -5357,158 +5550,322 @@ def subtract_background(df: pd.DataFrame, threshold_types: Union[str, List[str]]
 # py_metatable_subBG = subtract_background(df = py_metatable, threshold_types = cycle_list)
 
 
-def calc_py_metatable_all_models(metatable: pd.DataFrame, rdml_check: bool = True, cycle_list = cycle_list, export: bool = True) -> pd.DataFrame:
+# def calc_py_metatable_all_models(metatable: pd.DataFrame, rdml_check: bool = True, cycle_list = cycle_list, export: bool = True) -> pd.DataFrame:
+#     """
+#     Calculate calibration models for qPCR data using multiple regression approaches.
+    
+#     This function processes qPCR data through various calibration models including Simple Linear
+#     Regression (SLR), 4-Parameter Logistic (4PL), and 5-Parameter Logistic (5PL) regression.
+#     It handles both background-subtracted and raw data, with different transformation options.
+    
+#     Parameters
+#     ----------
+#     metatable : pd.DataFrame
+#         Input DataFrame containing qPCR metadata and results. Must include 'filepath_txt' column.
+#     rdml_check : bool, default=True
+#         Whether to validate against RDML file data.
+#     export : bool, default=True
+#         Whether to export the final results to a CSV file.
+#     cycle_list : list[str], optional
+#         List of cycle threshold types to process. If None, uses default thresholds.
+        
+#     Returns
+#     -------
+#     pd.DataFrame
+#         Processed metatable containing all calculated models and their parameters.
+    
+#     Notes
+#     -----
+#     The function applies the following modeling approaches:
+#     - Simple Linear Regression (SLR) with log10 and linear transformations
+#     - 4PL regression with various combinations of:
+#         - log10 vs linear x-transformation
+#         - including vs excluding standard 0
+#     - 5PL regression with the same combinations as 4PL
+#     """
+    
+#     # Generate initial python metatable with basic calculations
+#     py_metatable = create_py_metatable(metatable=metatable, rdml_check=rdml_check, 
+#                                        threshold_type='ct', export=False)
+    
+#     # Calculate and subtract background for all threshold types
+#     py_metatable = subtract_background(df=py_metatable.copy(), threshold_types=cycle_list)
+
+#     # Create expanded cycle list including background-subtracted versions
+#     cycle_list_bg = [x for item in cycle_list for x in (item, item + ' - sub_bg')]
+    
+#     # Suppress warnings during model fitting
+#     import warnings
+#     with warnings.catch_warnings():
+#         warnings.simplefilter("ignore")
+        
+#         # 1. Simple Linear Regression (SLR) Calculations
+#         # Process all threshold types with log10 transformation, excluding std0
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_SLR(
+#                 py_metatable.copy(), 
+#                 threshold_type=item, 
+#                 std0_status='exc_std0',
+#                 export=False
+#             )
+#         print('SLR; log10(x); exc_std0. Complete. Simple Linear Regression estimated for all threshold values of type ct, Cq and log2N0')
+        
+#         # Process linear N0 thresholds including std0
+#         SLR_linear_inc_std0_list = [i for i in cycle_list_bg if '_N0' in i]
+#         for item in SLR_linear_inc_std0_list:
+#             py_metatable = calc_metatable_SLR(
+#                 py_metatable.copy(), 
+#                 threshold_type=item,
+#                 std0_status='inc_std0',
+#                 export=False
+#             )
+#         print('SLR; linear(x); inc_std0. Complete: Simple Linear Regression estimated for all threshold values of type _N0')
+
+#         # 2. Four Parameter Logistic (4PL) Calculations
+#         # Three combinations: 
+#         # a) log10(x) with exc_std0
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='4PL',
+#                 threshold_type=item, 
+#                 transform_x='log10(x)',
+#                 std0_status='exc_std0',
+#                 export=False
+#             )
+#         print('4PL; log10(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
+        
+#         # b) linear(x) with exc_std0
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='4PL',
+#                 threshold_type=item, 
+#                 transform_x='linear(x)',
+#                 std0_status='exc_std0',
+#                 export=False
+#             )
+#         print('4PL; linear(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
+        
+#         # c) linear(x) with inc_std0
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='4PL',
+#                 threshold_type=item, 
+#                 transform_x='linear(x)',
+#                 std0_status='inc_std0',
+#                 export=False
+#             )
+#         print('4PL; linear(x); inc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
+
+#         # 3. Five Parameter Logistic (5PL) Calculations
+#         # Same three combinations as 4PL
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='5PL',
+#                 threshold_type=item, 
+#                 transform_x='log10(x)',
+#                 std0_status='exc_std0',
+#                 export=False
+#             )
+#         print('5PL; log10(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
+        
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='5PL',
+#                 threshold_type=item, 
+#                 transform_x='linear(x)',
+#                 std0_status='exc_std0',
+#                 export=False
+#             )
+#         print('5PL; linear(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
+        
+#         for item in cycle_list_bg:
+#             py_metatable = calc_metatable_PL(
+#                 py_metatable=py_metatable,
+#                 model='5PL',
+#                 threshold_type=item, 
+#                 transform_x='linear(x)',
+#                 std0_status='inc_std0',
+#                 export=False
+#             )
+#         print('5PL; linear(x); inc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
+        
+#         # Export results if requested
+#         if export:
+#             if len(metatable['filepath_txt'].unique().tolist()) == 1:
+#                 proxipal_path = Path(metatable['filepath_txt'].unique().tolist()[0])
+#                 exports_folder = data_folder / proxipal_path.parent / 'exports'
+#                 py_metatable.to_csv(exports_folder / 'py_metatable.csv')
+        
+#         return py_metatable
+
+
+def calc_py_metatable_all_models(           # Most recent version 3/3/26
+    metatable: pd.DataFrame,
+    rdml_check: bool = True,
+    cycle_list=cycle_list,
+    export: bool = True
+) -> pd.DataFrame:
     """
     Calculate calibration models for qPCR data using multiple regression approaches.
-    
+
     This function processes qPCR data through various calibration models including Simple Linear
     Regression (SLR), 4-Parameter Logistic (4PL), and 5-Parameter Logistic (5PL) regression.
     It handles both background-subtracted and raw data, with different transformation options.
-    
+
     Parameters
     ----------
     metatable : pd.DataFrame
         Input DataFrame containing qPCR metadata and results. Must include 'filepath_txt' column.
     rdml_check : bool, default=True
-        Whether to validate against RDML file data.
+        Whether to validate against RDML file data during the initial create_py_metatable() step.
+        If True, RDML files may be required depending on create_py_metatable() implementation.
+    cycle_list : list[str], optional
+        List of threshold types (column names) to process (e.g., ['ct', 'Cq', 'log2N0']).
     export : bool, default=True
         Whether to export the final results to a CSV file.
-    cycle_list : list[str], optional
-        List of cycle threshold types to process. If None, uses default thresholds.
-        
+
     Returns
     -------
     pd.DataFrame
         Processed metatable containing all calculated models and their parameters.
-    
-    Notes
-    -----
-    The function applies the following modeling approaches:
-    - Simple Linear Regression (SLR) with log10 and linear transformations
-    - 4PL regression with various combinations of:
-        - log10 vs linear x-transformation
-        - including vs excluding standard 0
-    - 5PL regression with the same combinations as 4PL
     """
-    
-    # Generate initial python metatable with basic calculations
-    py_metatable = create_py_metatable(metatable=metatable, rdml_check=rdml_check, 
-                                       threshold_type='ct', export=False)
-    
+
+    # Generate initial python metatable with basic calculations ("standard processing")
+    # NOTE: Ct is always the base threshold type in this project.
+    py_metatable = create_py_metatable(
+        metatable=metatable,
+        rdml_check=rdml_check,
+        threshold_type="ct",
+        export=False
+    )
+
     # Calculate and subtract background for all threshold types
     py_metatable = subtract_background(df=py_metatable.copy(), threshold_types=cycle_list)
 
     # Create expanded cycle list including background-subtracted versions
-    cycle_list_bg = [x for item in cycle_list for x in (item, item + ' - sub_bg')]
-    
+    cycle_list_bg = [x for item in cycle_list for x in (item, item + " - sub_bg")]
+
     # Suppress warnings during model fitting
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        
+
         # 1. Simple Linear Regression (SLR) Calculations
         # Process all threshold types with log10 transformation, excluding std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_SLR(
-                py_metatable.copy(), 
-                threshold_type=item, 
-                std0_status='exc_std0',
+                py_metatable.copy(),
+                threshold_type=item,
+                std0_status="exc_std0",
                 export=False
             )
-        print('SLR; log10(x); exc_std0. Complete. Simple Linear Regression estimated for all threshold values of type ct, Cq and log2N0')
-        
+        print(
+            "SLR; log10(x); exc_std0. Complete. Simple Linear Regression estimated for all threshold values "
+            "of type ct, Cq and log2N0"
+        )
+
         # Process linear N0 thresholds including std0
-        SLR_linear_inc_std0_list = [i for i in cycle_list_bg if '_N0' in i]
+        SLR_linear_inc_std0_list = [i for i in cycle_list_bg if "_N0" in i]
         for item in SLR_linear_inc_std0_list:
             py_metatable = calc_metatable_SLR(
-                py_metatable.copy(), 
+                py_metatable.copy(),
                 threshold_type=item,
-                std0_status='inc_std0',
+                std0_status="inc_std0",
                 export=False
             )
-        print('SLR; linear(x); inc_std0. Complete: Simple Linear Regression estimated for all threshold values of type _N0')
+        print(
+            "SLR; linear(x); inc_std0. Complete: Simple Linear Regression estimated for all threshold values of type _N0"
+        )
 
         # 2. Four Parameter Logistic (4PL) Calculations
-        # Three combinations: 
         # a) log10(x) with exc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='4PL',
-                threshold_type=item, 
-                transform_x='log10(x)',
-                std0_status='exc_std0',
+                model="4PL",
+                threshold_type=item,
+                transform_x="log10(x)",
+                std0_status="exc_std0",
                 export=False
             )
-        print('4PL; log10(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
-        
+        print("4PL; log10(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values")
+
         # b) linear(x) with exc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='4PL',
-                threshold_type=item, 
-                transform_x='linear(x)',
-                std0_status='exc_std0',
+                model="4PL",
+                threshold_type=item,
+                transform_x="linear(x)",
+                std0_status="exc_std0",
                 export=False
             )
-        print('4PL; linear(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
-        
+        print("4PL; linear(x); exc_std0. Complete: Four Parameter Logistic estimated for all threshold values")
+
         # c) linear(x) with inc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='4PL',
-                threshold_type=item, 
-                transform_x='linear(x)',
-                std0_status='inc_std0',
+                model="4PL",
+                threshold_type=item,
+                transform_x="linear(x)",
+                std0_status="inc_std0",
                 export=False
             )
-        print('4PL; linear(x); inc_std0. Complete: Four Parameter Logistic estimated for all threshold values')
+        print("4PL; linear(x); inc_std0. Complete: Four Parameter Logistic estimated for all threshold values")
 
         # 3. Five Parameter Logistic (5PL) Calculations
-        # Same three combinations as 4PL
+        # a) log10(x) with exc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='5PL',
-                threshold_type=item, 
-                transform_x='log10(x)',
-                std0_status='exc_std0',
+                model="5PL",
+                threshold_type=item,
+                transform_x="log10(x)",
+                std0_status="exc_std0",
                 export=False
             )
-        print('5PL; log10(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
-        
+        print("5PL; log10(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values")
+
+        # b) linear(x) with exc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='5PL',
-                threshold_type=item, 
-                transform_x='linear(x)',
-                std0_status='exc_std0',
+                model="5PL",
+                threshold_type=item,
+                transform_x="linear(x)",
+                std0_status="exc_std0",
                 export=False
             )
-        print('5PL; linear(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
-        
+        print("5PL; linear(x); exc_std0. Complete: Five Parameter Logistic estimated for all threshold values")
+
+        # c) linear(x) with inc_std0
         for item in cycle_list_bg:
             py_metatable = calc_metatable_PL(
                 py_metatable=py_metatable,
-                model='5PL',
-                threshold_type=item, 
-                transform_x='linear(x)',
-                std0_status='inc_std0',
+                model="5PL",
+                threshold_type=item,
+                transform_x="linear(x)",
+                std0_status="inc_std0",
                 export=False
             )
-        print('5PL; linear(x); inc_std0. Complete: Five Parameter Logistic estimated for all threshold values')
-        
-        # Export results if requested
-        if export:
-            if len(metatable['filepath_txt'].unique().tolist()) == 1:
-                proxipal_path = Path(metatable['filepath_txt'].unique().tolist()[0])
-                exports_folder = data_folder / proxipal_path.parent / 'exports'
-                py_metatable.to_csv(exports_folder / 'py_metatable.csv')
-        
-        return py_metatable
+        print("5PL; linear(x); inc_std0. Complete: Five Parameter Logistic estimated for all threshold values")
+
+    # Export results if requested
+    if export and "filepath_txt" in metatable.columns:
+        unique_txt = metatable["filepath_txt"].dropna().unique().tolist()
+        if len(unique_txt) == 1:
+            proxipal_path = Path(unique_txt[0])
+            exports_folder = data_folder / proxipal_path.parent / "exports"
+            exports_folder.mkdir(parents=True, exist_ok=True)
+            py_metatable.to_csv(exports_folder / "py_metatable.csv", index=False)
+
+    return py_metatable
 
 
 # def create_plate_visualization(df, plate_format=96, palette=None, font_size=8, 
@@ -5737,10 +6094,189 @@ def calc_py_metatable_all_models(metatable: pd.DataFrame, rdml_check: bool = Tru
         
 #     return fig
 
+# def create_plate_visualization(df, plate_format=96, palette=None, font_size=8, 
+#                              value1=('rep_id', 'Rep: '), value2=('dilution', 'Dil: '),
+#                              heatmap=False, heatmap_palette="vlag", heatmap_value=('ct', 'Cycle: '),
+#                              cmap_exclusions=None, values_decimal_places=2, heatmap_decimal_places=2):
+#     """
+#     Create a visualization of a microplate with sample information.
+#     Colors cells based on rep_id for non-standard/QC wells or as a heatmap based on a specified value.
+
+#     Args:
+#         df: DataFrame with columns sample_id, position, rep_id, dilution
+#         plate_format: Integer specifying total wells (default: 96)
+#         palette: List of hex color codes or None (default: uses Set2 palette)
+#         font_size: Base font size for text (default: 8)
+#         value1: Tuple of (column_name, label) for first displayed value
+#         value2: Tuple of (column_name, label) for second displayed value
+#         heatmap: Boolean to enable heatmap mode
+#         heatmap_palette: Seaborn palette for heatmap
+#         heatmap_value: Tuple of (column_name, label) for heatmap value
+#         cmap_exclusions: List of well positions to exclude from color mapping
+#         values_decimal_places: Decimal places for value1 and value2 (if numeric)
+#         heatmap_decimal_places: Decimal places for heatmap value
+#     """
+#     import seaborn as sns
+#     import matplotlib.pyplot as plt
+#     import numpy as np
+
+#     plate_dimensions = {
+#         6: (2, 3), 12: (3, 4), 24: (4, 6), 48: (6, 8),
+#         96: (8, 12), 384: (16, 24), 1536: (32, 48)
+#     }
+
+#     if plate_format not in plate_dimensions:
+#         raise ValueError(f"Unsupported plate format: {plate_format}. Must be one of {list(plate_dimensions.keys())}")
+
+#     required_columns = ['sample_id', 'position', value1[0], value2[0]]
+#     if heatmap:
+#         required_columns.append(heatmap_value[0])
+#     missing_columns = [col for col in required_columns if col not in df.columns]
+#     if missing_columns:
+#         raise ValueError(f"Missing required columns in dataframe: {missing_columns}")
+
+#     if cmap_exclusions is None:
+#         cmap_exclusions = []
+
+#     num_rows, num_cols = plate_dimensions[plate_format]
+#     fig_width = min(24, num_cols * 1.25)
+#     fig_height = min(16, num_rows * 1)
+#     if heatmap:
+#         fig_height += 2
+
+#     fig, ax = plt.subplots(figsize=(fig_width, fig_height))
+#     ax.set_xticks([])
+#     ax.set_yticks([])
+
+#     rows = [chr(65 + i) for i in range(num_rows)]
+#     cols = list(range(1, num_cols + 1))
+
+#     if heatmap:
+#         heatmap_values = df[~df['position'].isin(cmap_exclusions)][heatmap_value[0]]
+#         vmin = heatmap_values.min()
+#         vmax = heatmap_values.max()
+#         norm = plt.Normalize(vmin=vmin, vmax=vmax)
+#         cmap = sns.color_palette(heatmap_palette, as_cmap=True)
+#     else:
+#         if palette is None:
+#             color_palette = ['#66c2a5', '#fc8d62', '#8da0cb', '#e78ac3',
+#                              '#a6d854', '#ffd92f', '#e5c494', '#b3b3b3']
+#         else:
+#             color_palette = palette
+#         rep_colors = {}
+#         next_color_idx = 0
+
+#     cell_width = 1
+#     cell_height = 1
+
+#     def calculate_text_color(facecolor):
+#         if isinstance(facecolor, (tuple, list, np.ndarray)):
+#             rgb = [int(x * 255) for x in facecolor[:3]]
+#             brightness = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000
+#             return 'black' if brightness > 128 else 'white'
+#         if facecolor in ['white', 'black', 'grey', 'lightgrey', 'lightblue']:
+#             return 'black' if facecolor in ['white', 'lightgrey', 'lightblue'] else 'white'
+#         hex_color = facecolor.lstrip('#')
+#         rgb = tuple(int(hex_color[i:i+2], 16) for i in (0, 2, 4))
+#         brightness = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000
+#         return 'black' if brightness > 128 else 'white'
+
+#     fontsize = font_size
+#     if plate_format >= 384:
+#         fontsize *= 0.75
+
+#     for i, row in enumerate(rows):
+#         for j, col in enumerate(cols):
+#             position = f'{row}{col}'
+#             well_data = df[df['position'] == position]
+
+#             if not well_data.empty:
+#                 sample_id = well_data['sample_id'].iloc[0]
+#                 val1_raw = well_data[value1[0]].iloc[0]
+#                 val2_raw = well_data[value2[0]].iloc[0]
+
+#                 # Format val1 and val2 if numeric
+#                 if isinstance(val1_raw, (int, float, np.integer, np.floating)):
+#                     val1 = f"{val1_raw:.{values_decimal_places}f}"
+#                 else:
+#                     val1 = str(val1_raw)
+
+#                 if isinstance(val2_raw, (int, float, np.integer, np.floating)):
+#                     val2 = f"{val2_raw:.{values_decimal_places}f}"
+#                 else:
+#                     val2 = str(val2_raw)
+
+#                 is_standard = 'std' in str(sample_id).lower() and '[' in str(sample_id)
+#                 is_qch = 'QC-H' in str(sample_id) and '[' in str(sample_id)
+#                 is_qcm = 'QC-M' in str(sample_id) and '[' in str(sample_id)
+#                 is_qcl = 'QC-L' in str(sample_id) and '[' in str(sample_id)
+
+#                 displayed_sample_id = sample_id.split("_")[0] if (is_standard or is_qch or is_qcm or is_qcl) else sample_id
+
+#                 if heatmap:
+#                     heatmap_val = well_data[heatmap_value[0]].iloc[0]
+#                     formatted_val = f"{heatmap_val:.{heatmap_decimal_places}f}"
+#                     text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}\n{heatmap_value[1]}{formatted_val}'
+#                     facecolor = cmap(norm(heatmap_val)) if position not in cmap_exclusions else 'white'
+#                 else:
+#                     text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}'
+#                     if position in cmap_exclusions:
+#                         facecolor = 'white'
+#                     elif is_qch:
+#                         facecolor = 'black'
+#                     elif is_qcm:
+#                         facecolor = 'grey'
+#                     elif is_qcl:
+#                         facecolor = 'lightgrey'
+#                     elif is_standard:
+#                         facecolor = 'lightblue'
+#                     else:
+#                         if val1 not in rep_colors:
+#                             rep_colors[val1] = color_palette[next_color_idx % len(color_palette)]
+#                             next_color_idx += 1
+#                         facecolor = rep_colors[val1]
+
+#                 text_color = calculate_text_color(facecolor)
+#             else:
+#                 text = 'N/A'
+#                 text_color = 'black'
+#                 facecolor = 'white'
+
+#             rect = plt.Rectangle((j * cell_width, (num_rows - 1 - i) * cell_height), 
+#                                  cell_width, cell_height, 
+#                                  fill=True, facecolor=facecolor, ec='black')
+#             ax.add_patch(rect)
+#             ax.text(j * cell_width + cell_width / 2, 
+#                     (num_rows - 1 - i) * cell_height + cell_height / 2,
+#                     text, ha='center', va='center',
+#                     fontsize=fontsize, color=text_color)
+
+#     for i, row in enumerate(rows):
+#         ax.text(-0.2, (num_rows - 1 - i) * cell_height + cell_height / 2, 
+#                 row, ha='center', va='center', fontweight='bold', fontsize=fontsize)
+#     for j, col in enumerate(cols):
+#         ax.text(j * cell_width + cell_width / 2, num_rows + 0.2, 
+#                 str(col), ha='center', va='center', fontweight='bold', fontsize=fontsize)
+
+#     ax.set_xlim(-0.5, num_cols)
+#     ax.set_ylim(-0.5, num_rows + 0.5)
+
+#     if heatmap:
+#         ax.set_position([0.1, 0.2, 0.8, 0.7])
+#         cbar_ax = fig.add_axes([0.15, 0.1, 0.7, 0.03])
+#         sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+#         cbar = plt.colorbar(sm, cax=cbar_ax, orientation='horizontal', label=heatmap_value[0])
+#         cbar.ax.tick_params(labelsize=fontsize)
+#     else:
+#         plt.tight_layout()
+
+#     return fig
+
+
 def create_plate_visualization(df, plate_format=96, palette=None, font_size=8, 
                              value1=('rep_id', 'Rep: '), value2=('dilution', 'Dil: '),
                              heatmap=False, heatmap_palette="vlag", heatmap_value=('ct', 'Cycle: '),
-                             cmap_exclusions=None, values_decimal_places=2, heatmap_decimal_places=2):
+                             cmap_exclusions=None, values_decimal_places=2, heatmap_decimal_places=2, color_standards=True):
     """
     Create a visualization of a microplate with sample information.
     Colors cells based on rep_id for non-standard/QC wells or as a heatmap based on a specified value.
@@ -5795,7 +6331,13 @@ def create_plate_visualization(df, plate_format=96, palette=None, font_size=8,
     cols = list(range(1, num_cols + 1))
 
     if heatmap:
-        heatmap_values = df[~df['position'].isin(cmap_exclusions)][heatmap_value[0]]
+        # heatmap_values = df[~df['position'].isin(cmap_exclusions)][heatmap_value[0]]
+        if color_standards:
+            heatmap_values = df[~df['position'].isin(cmap_exclusions)][heatmap_value[0]]
+        else:
+            mask = ~df['position'].isin(cmap_exclusions) & ~(df['sample_id'].str.lower().str.contains('std') & df['sample_id'].str.contains('\['))
+            heatmap_values = df[mask][heatmap_value[0]]
+
         vmin = heatmap_values.min()
         vmax = heatmap_values.max()
         norm = plt.Normalize(vmin=vmin, vmax=vmax)
@@ -5858,9 +6400,20 @@ def create_plate_visualization(df, plate_format=96, palette=None, font_size=8,
 
                 if heatmap:
                     heatmap_val = well_data[heatmap_value[0]].iloc[0]
-                    formatted_val = f"{heatmap_val:.{heatmap_decimal_places}f}"
-                    text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}\n{heatmap_value[1]}{formatted_val}'
-                    facecolor = cmap(norm(heatmap_val)) if position not in cmap_exclusions else 'white'
+                    # formatted_val = f"{heatmap_val:.{heatmap_decimal_places}f}"
+                    # text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}\n{heatmap_value[1]}{formatted_val}'
+                    if is_standard and not color_standards:
+                        text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}'
+                    else:
+                        formatted_val = f"{heatmap_val:.{heatmap_decimal_places}f}"
+                        text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}\n{heatmap_value[1]}{formatted_val}'
+       
+                    # facecolor = cmap(norm(heatmap_val)) if position not in cmap_exclusions else 'white'
+                    if position in cmap_exclusions or (is_standard and not color_standards):
+                        facecolor = 'white'
+                    else:
+                        facecolor = cmap(norm(heatmap_val))
+
                 else:
                     text = f'{displayed_sample_id}\n{value1[1]}{val1}\n{value2[1]}{val2}'
                     if position in cmap_exclusions:
@@ -5872,7 +6425,9 @@ def create_plate_visualization(df, plate_format=96, palette=None, font_size=8,
                     elif is_qcl:
                         facecolor = 'lightgrey'
                     elif is_standard:
-                        facecolor = 'lightblue'
+                        # facecolor = 'lightblue'
+                        facecolor = 'white' if not color_standards else 'lightblue'
+
                     else:
                         if val1 not in rep_colors:
                             rep_colors[val1] = color_palette[next_color_idx % len(color_palette)]
@@ -6737,3 +7292,1771 @@ def find_matched_filenames(path: Path, native_format: str = '.eds', export_forma
 #### USAGE:
 # eds2txt_match_list, eds2txt_match_dict = find_matched_filenames(base_path, read_export = True)
 # eds2csv_match_list, eds2csv_match_dict = find_matched_filenames(base_path, native_format = '.eds', export_format = '.csv', read_export = True)
+
+
+def detect_standards_drift_spc_cusum(
+    df: Optional[pd.DataFrame] = None,
+    *,
+    # NEW: realtime mode inputs
+    archive_df: Optional[pd.DataFrame] = None,
+    current_df: Optional[pd.DataFrame] = None,
+    baseline_filepaths: Optional[Sequence[str]] = None,
+    mode: str = "historical",  # {"historical","realtime"}
+
+    # Column names
+    date_col: str = "date",
+    ct_col: str = "ct; mean",
+    conc_col: str = "py_known_conc",
+    run_id_col: str = "filepath_csv",
+    folder_col: Optional[str] = "expt_folder_txt",
+    sample_id_col: str = "sample_id",
+    threshold_col: Optional[str] = "threshold",
+
+    # NEW: metadata columns for audit table
+    calibrator_col: str = "calibrator",
+    batch_col: str = "RTU_calibrator_batch",  # placeholder; may not exist yet
+
+    # Filtering
+    date_min: Union[str, pd.Timestamp] = "2025-01-01",
+
+    # NEW: concentration range filter (applies after std1 filtering)
+    conc_min: Optional[float] = 1.0,
+    conc_max: Optional[float] = None,
+
+    # Minimum data requirements (after filtering)
+    min_runs: int = 3,
+    min_concs: int = 5,
+
+    # Threshold policy
+    threshold_mode: str = "require_constant",  # {"ignore","require_constant","monitor_only"}
+    threshold_tol: float = 1e-6,
+
+    # Baseline window fallback (only used when baseline_filepaths is None)
+    k_baseline_min: int = 2,
+    k_baseline_max: int = 30,
+    k_baseline_frac: float = 1 / 3,
+    use_robust_sigma: bool = True,
+
+    # Concentration eligibility filtering (applies to full analysis set; see notes below)
+    min_runs_per_conc: Optional[int] = 3,  # default max(k_baseline_min+1, 6)
+
+    # Run-level confirmation rule
+    min_conc_confirm: int = 2,
+    min_frac_confirm: float = 0.0,
+
+    # CUSUM tuning (sigma units)
+    k_drift: float = 0.5,
+    h_alarm: float = 5.0,
+) -> Dict[str, pd.DataFrame]:
+    """
+    Ct-space standards drift detector using:
+      - SPC (3-sigma z-score) for abrupt shifts
+      - CUSUM for persistent drift
+
+    Two supported purposes
+    ----------------------
+    1) mode="historical"
+       - Input: df (historical dataframe)
+       - Baseline:
+           * if baseline_filepaths provided: those runs define baseline
+           * else: earliest K runs per concentration (original behavior)
+       - Output: full historical monitoring tables.
+
+    2) mode="realtime"
+       - Inputs: archive_df, current_df, baseline_filepaths (recommended)
+       - Analysis set:
+           concat(archive_df, current_df)
+       - Baseline:
+           * if baseline_filepaths provided: baseline computed ONLY from runs whose run_id_col is in baseline_filepaths
+             (typically a curated list from archive_df)
+           * else: falls back to earliest K runs per concentration computed from the concatenated set (not recommended for ops)
+       - Output:
+           same tables + "current_runs" and "current_verdict" convenience outputs.
+
+    Statistical approach per step
+    -----------------------------
+    - Collapse replicates to one Ct per (run_id_col, concentration) using median (robust to single-well failures).
+    - Compute frozen baseline mu0/sigma0 per concentration.
+    - SPC: z = (Ct - mu0) / sigma0; flag if |z| >= 3.
+    - CUSUM: two-sided CUSUM on residuals (Ct - mu0), with (k_drift, h_alarm) in sigma units.
+    - Run-level fault requires cross-confirmation across usable concentrations.
+    """
+
+    # -------------------------
+    # Validate mode and inputs
+    # -------------------------
+    if mode not in {"historical", "realtime"}:
+        raise ValueError("mode must be one of {'historical','realtime'}")
+
+    if mode == "historical":
+        if df is None:
+            raise ValueError("mode='historical' requires df")
+        d_in = df.copy()
+        current_ids: Optional[set] = None
+    else:
+        if archive_df is None or current_df is None:
+            raise ValueError("mode='realtime' requires archive_df and current_df")
+        d_in = pd.concat([archive_df, current_df], ignore_index=True, sort=False)
+        if run_id_col not in current_df.columns:
+            raise KeyError(f"run_id_col='{run_id_col}' not found in current_df")
+        current_ids = set(pd.Series(current_df[run_id_col]).dropna().astype(str).unique())
+
+    # -------------------------
+    # Helpers
+    # -------------------------
+    def mad_sigma(x: pd.Series) -> float:
+        x = pd.to_numeric(x, errors="coerce").dropna()
+        if len(x) < 2:
+            return np.nan
+        med = float(np.median(x))
+        mad = float(np.median(np.abs(x - med)))
+        return 1.4826 * mad if mad > 0 else np.nan
+
+    def cusum_flags(resid: np.ndarray, sigma: float, k: float, h: float) -> np.ndarray:
+        if sigma is None or np.isnan(sigma) or sigma <= 0:
+            return np.zeros(len(resid), dtype=bool)
+        k_ct = k * sigma
+        h_ct = h * sigma
+        pos = neg = 0.0
+        out = np.zeros(len(resid), dtype=bool)
+        for i, v in enumerate(resid):
+            if np.isnan(v):
+                continue
+            pos = max(0.0, pos + (v - k_ct))
+            neg = min(0.0, neg + (v + k_ct))
+            if (pos > h_ct) or (abs(neg) > h_ct):
+                out[i] = True
+                pos = neg = 0.0
+        return out
+
+    def confirm_rule(n_bad: int, n_total: int) -> bool:
+        if n_total <= 0:
+            return False
+        if n_bad < min_conc_confirm:
+            return False
+        if min_frac_confirm > 0 and (n_bad / n_total) < min_frac_confirm:
+            return False
+        return True
+
+    def baseline_stats_robust(x: pd.Series, use_robust: bool = True) -> Tuple[float, float, int]:
+        xs = pd.to_numeric(x, errors="coerce").dropna()
+        n = int(xs.shape[0])
+        if n == 0:
+            return (np.nan, np.nan, 0)
+        if use_robust:
+            mu = float(np.median(xs.to_numpy()))
+            sig = float(mad_sigma(xs))
+        else:
+            mu = float(xs.mean())
+            sig = float(xs.std(ddof=1))
+        return (mu, sig, n)
+
+    def monitor_metric_spc_cusum(
+        metric_df: pd.DataFrame,
+        metric_col: str,
+        *,
+        sigma_floor_a: float = 0.01,
+        sigma_floor_b: float = 0.005,
+    ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+        """
+        Univariate SPC/CUSUM for one metric column in metric_df.
+        Expects columns: run_seq, run_id_col, date_col, is_baseline, is_current, metric_col
+        """
+        keep = ["run_seq", run_id_col, date_col, "is_baseline", "is_current", metric_col]
+        dd = metric_df[keep].copy()
+        if folder_col is not None and folder_col in metric_df.columns:
+            dd[folder_col] = metric_df[folder_col]
+
+        mu0, sigma0, n0 = baseline_stats_robust(dd.loc[dd["is_baseline"], metric_col], use_robust=use_robust_sigma)
+
+        sigma_floor_local = float(sigma_floor_a if metric_col == "a" else sigma_floor_b)
+        if not np.isfinite(sigma0) or sigma0 <= 0:
+            sigma0 = sigma_floor_local
+        sigma0 = float(max(sigma0, sigma_floor_local))
+
+        spc = dd.copy()
+        spc["metric"] = metric_col
+        spc["mu0"] = mu0
+        spc["sigma0"] = sigma0
+        spc["z"] = (spc[metric_col] - mu0) / sigma0
+        spc["usable"] = np.isfinite(spc["z"].to_numpy(dtype=float))
+        spc["spc_flag"] = spc["usable"] & spc["z"].abs().ge(3)
+
+        cus = dd.copy()
+        cus["metric"] = metric_col
+        cus["mu0"] = mu0
+        cus["sigma0"] = sigma0
+        cus["resid"] = cus[metric_col] - mu0
+        cus["usable"] = np.isfinite(cus["resid"].to_numpy(dtype=float))
+        cus = cus.sort_values("run_seq").reset_index(drop=True)
+
+        resid_arr = cus["resid"].to_numpy(dtype=float)
+        cus["cusum_alarm"] = cus["usable"] & cusum_flags(resid_arr, sigma0, k=k_drift, h=h_alarm)
+
+        base_tbl = pd.DataFrame(
+            {
+                "metric": [metric_col],
+                "mu0": [mu0],
+                "sigma0": [sigma0],
+                "n_baseline": [n0],
+                "sigma_floor": [sigma_floor_local],
+                "mu0_method": ["median" if use_robust_sigma else "mean"],
+                "sigma0_method": ["mad" if use_robust_sigma else "std"],
+            }
+        )
+        return base_tbl, spc, cus
+
+    def extract_curve_params_from_quant(
+        df_std_rows: pd.DataFrame,
+        *,
+        grad_col: str,
+        yint_col: str,
+        usr_std_col: str,
+        usr_std_value: int = 1,
+    ) -> pd.DataFrame:
+        """
+        Extract per-run curve params from stored quantitation regression.
+        Filters to std1 rows + usr_std==1. Expects grad/y_int identical across std1 concs per run.
+        Returns per run: a (y_int), b (grad).
+        """
+        req = [run_id_col, sample_id_col, date_col, grad_col, yint_col, usr_std_col]
+        missing = [c for c in req if c not in df_std_rows.columns]
+        if missing:
+            raise KeyError(f"Missing required columns for curve monitoring: {missing}")
+
+        dd = df_std_rows.copy()
+
+        std1 = dd[sample_id_col].astype(str).str.contains("std1", case=False, na=False)
+        dd = dd[std1].copy()
+
+        dd[grad_col] = pd.to_numeric(dd[grad_col], errors="coerce")
+        dd[yint_col] = pd.to_numeric(dd[yint_col], errors="coerce")
+        dd[usr_std_col] = pd.to_numeric(dd[usr_std_col], errors="coerce")
+
+        dd = dd[dd[usr_std_col] == usr_std_value].copy()
+
+        def unique_or_nan(x: pd.Series) -> float:
+            v = pd.to_numeric(x, errors="coerce").dropna().unique()
+            return float(v[0]) if len(v) == 1 else np.nan
+
+        gkeys = [run_id_col, date_col]
+        if folder_col is not None and folder_col in dd.columns:
+            gkeys.append(folder_col)
+
+        params = (
+            dd.groupby(gkeys, observed=True)
+            .agg(
+                b=(grad_col, unique_or_nan),
+                a=(yint_col, unique_or_nan),
+                n_rows=(grad_col, "size"),
+            )
+            .reset_index()
+        )
+        return params
+
+
+    # -------------------------
+    # 1) Standardize / filter input to standards (HARD-CODE std1 substring)
+    #    + build standards audit scaffold (per-run)
+    # -------------------------
+    d = d_in.copy()
+
+    if date_col not in d.columns:
+        d[date_col] = pd.to_datetime(
+            d[folder_col].astype(str).str.slice(0, 6),
+            format="%y%m%d",
+            errors="coerce",
+        )
+
+    d[date_col] = pd.to_datetime(d[date_col], errors="coerce")
+    d[ct_col] = pd.to_numeric(d[ct_col], errors="coerce")
+    d[conc_col] = pd.to_numeric(d[conc_col], errors="coerce")
+
+    if run_id_col not in d.columns:
+        raise KeyError(f"run_id_col='{run_id_col}' not found in dataframe columns")
+
+    date_min_ts = pd.to_datetime(date_min)
+    d = d[d[date_col] >= date_min_ts]
+
+    # Standard IDs present in sample_id (for audit): std{digits} tokens, case-insensitive
+    std_id_re = r"std\d+"
+    sid_all = d[sample_id_col].astype(str)
+    std_ids_per_row = sid_all.str.lower().str.findall(std_id_re)
+
+    audit_keys = [run_id_col]
+    if folder_col is not None and folder_col in d.columns:
+        d[folder_col] = d[folder_col].astype(str)
+        audit_keys = [folder_col, run_id_col]
+
+    standards_audit_base = (
+        d.assign(_std_ids=std_ids_per_row)
+        .groupby(audit_keys, observed=True)["_std_ids"]
+        .agg(lambda s: sorted({x for lst in s for x in (lst or [])}))
+        .reset_index()
+        .rename(columns={"_std_ids": "standard_id"})
+    )
+    standards_audit_base["used?"] = "std1"
+
+    # type: unique calibrator values among std1 rows in that run (list)
+    std1_mask_all = sid_all.str.contains("std1", case=False, na=False)
+    if calibrator_col in d.columns:
+        type_by_run = (
+            d[std1_mask_all]
+            .groupby(audit_keys, observed=True)[calibrator_col]
+            .agg(lambda s: sorted(pd.Series(s).dropna().astype(str).unique().tolist()))
+            .reset_index()
+            .rename(columns={calibrator_col: "type"})
+        )
+    else:
+        type_by_run = standards_audit_base[audit_keys].copy()
+        type_by_run["type"] = [[] for _ in range(len(type_by_run))]
+
+    # batch: placeholder; if column absent, empty lists
+    if batch_col in d.columns:
+        batch_by_run = (
+            d[std1_mask_all]
+            .groupby(audit_keys, observed=True)[batch_col]
+            .agg(lambda s: sorted(pd.Series(s).dropna().astype(str).unique().tolist()))
+            .reset_index()
+            .rename(columns={batch_col: "batch"})
+        )
+    else:
+        batch_by_run = standards_audit_base[audit_keys].copy()
+        batch_by_run["batch"] = [[] for _ in range(len(batch_by_run))]
+
+    standards_audit_base = (
+        standards_audit_base
+        .merge(type_by_run, on=audit_keys, how="left")
+        .merge(batch_by_run, on=audit_keys, how="left")
+    )
+
+    # HARD-CODE FILTER: keep only rows whose sample_id contains substring "std1" (case-insensitive)
+    d = d[std1_mask_all]
+    d = d.dropna(subset=[conc_col, ct_col, date_col, run_id_col])
+
+    # Ct quantization (policy resolution) to reduce mixed-decimal artifacts
+    ct_q = 0.001
+    d[ct_col] = (np.round(d[ct_col] / ct_q) * ct_q).astype(float)
+
+    # NEW: concentration range filter (target-specific)
+    if conc_min is not None:
+        d = d[d[conc_col] >= float(conc_min)]
+    if conc_max is not None:
+        d = d[d[conc_col] <= float(conc_max)]
+
+    # Mark current rows (realtime only; else False)
+    if current_ids is not None:
+        d["_is_current"] = d[run_id_col].astype(str).isin(current_ids)
+    else:
+        d["_is_current"] = False
+
+    # -------------------------
+    # Threshold policy
+    # -------------------------
+    threshold_summary = None
+    if threshold_mode not in {"ignore", "require_constant", "monitor_only"}:
+        raise ValueError("threshold_mode must be one of {'ignore','require_constant','monitor_only'}")
+
+    if threshold_mode != "ignore" and threshold_col is not None and threshold_col in d.columns:
+        thr = pd.to_numeric(d[threshold_col], errors="coerce").dropna()
+        if not thr.empty:
+            med = float(np.median(thr.to_numpy()))
+            max_abs_dev = float(np.max(np.abs(thr.to_numpy() - med)))
+            threshold_summary = pd.DataFrame(
+                {
+                    "threshold_col": [threshold_col],
+                    "n": [int(thr.shape[0])],
+                    "median": [med],
+                    "max_abs_dev_from_median": [max_abs_dev],
+                    "tol": [float(threshold_tol)],
+                    "is_constant_within_tol": [bool(max_abs_dev <= threshold_tol)],
+                }
+            )
+            if threshold_mode == "require_constant" and max_abs_dev > threshold_tol:
+                raise ValueError(
+                    f"Non-constant thresholds detected in '{threshold_col}' "
+                    f"(max abs dev {max_abs_dev:g} > tol {threshold_tol:g}). "
+                    "Ct-space SPC/CUSUM invalid under varying thresholds."
+                )
+
+    # -------------------------
+    # 2) Collapse replicates to one point per (run_id, conc)
+    # -------------------------
+    group_keys = [run_id_col, date_col, conc_col]
+    if folder_col is not None and folder_col in d.columns:
+        group_keys = [run_id_col, date_col, conc_col, folder_col]
+
+    runs = (
+        d.sort_values([date_col, run_id_col])
+        .groupby(group_keys, observed=True, as_index=False)
+        .agg(
+            ct=(ct_col, "median"),
+            n=(ct_col, "size"),
+            is_current=("_is_current", "max"),
+        )
+    )
+
+    # -------------------------
+    # 3) Run ordering (run_seq) based on (date, run_id)
+    # -------------------------
+    run_id_fields = [run_id_col, date_col]
+    if folder_col is not None and folder_col in runs.columns:
+        run_id_fields.append(folder_col)
+
+    run_order0 = (
+        runs[run_id_fields]
+        .drop_duplicates()
+        .sort_values([date_col, run_id_col])
+        .reset_index(drop=True)
+    )
+    run_order0["run_seq0"] = np.arange(len(run_order0), dtype=int)
+
+    runs = runs.drop(columns=[c for c in ["run_seq", "run_seq0"] if c in runs.columns], errors="ignore")
+    runs = runs.merge(run_order0[[*run_id_fields, "run_seq0"]], on=run_id_fields, how="left")
+
+    # -------------------------
+    # 4) Concentration eligibility filtering
+    #    - realtime: compute eligibility from non-current runs to prevent eligibility drift
+    # -------------------------
+    if min_runs_per_conc is None:
+        min_runs_per_conc = max(k_baseline_min + 1, 6)
+
+    if mode == "realtime":
+        runs_for_elig = runs[~runs["is_current"]].copy()
+        if runs_for_elig.empty:
+            runs_for_elig = runs
+    else:
+        runs_for_elig = runs
+
+    per_conc_runs = runs_for_elig.groupby(conc_col, observed=True)["run_seq0"].nunique()
+    eligible_concs = per_conc_runs[per_conc_runs >= int(min_runs_per_conc)].index.to_numpy()
+
+    coverage_summary = (
+        per_conc_runs.rename("n_runs_per_conc")
+        .to_frame()
+        .assign(eligible=lambda x: x["n_runs_per_conc"] >= int(min_runs_per_conc))
+        .reset_index()
+        .sort_values(["eligible", "n_runs_per_conc", conc_col], ascending=[False, False, True])
+        .reset_index(drop=True)
+    )
+    coverage_summary["min_runs_per_conc"] = int(min_runs_per_conc)
+
+    runs = runs[runs[conc_col].isin(eligible_concs)].copy()
+
+    # Standards audit concs: concentrations actually included in calculations (post eligibility filtering)
+    audit_keys_runs = [run_id_col]
+    if folder_col is not None and folder_col in runs.columns:
+        audit_keys_runs = [folder_col, run_id_col]
+
+    concs_by_run = (
+        runs.groupby(audit_keys_runs, observed=True)[conc_col]
+        .agg(lambda s: sorted(pd.Series(s).dropna().astype(float).unique().tolist()))
+        .reset_index()
+        .rename(columns={conc_col: "concs"})
+    )
+
+    # Canonical run ordering after filtering
+    run_order = (
+        runs[run_id_fields]
+        .drop_duplicates()
+        .sort_values([date_col, run_id_col])
+        .reset_index(drop=True)
+    )
+    run_order["run_seq"] = np.arange(len(run_order), dtype=int)
+
+    runs = runs.drop(columns=[c for c in ["run_seq", "run_seq0"] if c in runs.columns], errors="ignore")
+    runs = runs.merge(run_order[[*run_id_fields, "run_seq"]], on=run_id_fields, how="left")
+
+    n_runs_eff = int(run_order.shape[0])
+    n_conc_eff = int(runs[conc_col].nunique())
+
+    if mode == "historical" and n_runs_eff < int(min_runs):
+        raise ValueError(f"Need >= {min_runs} runs after filtering for historical analysis; found {n_runs_eff}")
+
+    if n_conc_eff < int(min_concs):
+        raise ValueError(f"Need >= {min_concs} concentrations after filtering; found {n_conc_eff}")
+
+    # -------------------------
+    # 5) Baseline per concentration (explicit filepaths OR fallback earliest K)
+    # -------------------------
+    tmp = runs.sort_values([conc_col, "run_seq"]).reset_index(drop=True)
+    tmp["run_idx"] = tmp.groupby(conc_col, observed=True).cumcount() + 1
+
+    baseline_filepaths_set = None
+    if baseline_filepaths is not None:
+        baseline_filepaths_set = set([str(x) for x in baseline_filepaths])
+        tmp["is_baseline"] = tmp[run_id_col].astype(str).isin(baseline_filepaths_set)
+    else:
+        min_pts = int(tmp.groupby(conc_col, observed=True)["ct"].size().min())
+        k_baseline = int(min(k_baseline_max, max(k_baseline_min, int(min_pts * k_baseline_frac))))
+        tmp["is_baseline"] = tmp["run_idx"].le(k_baseline)
+
+    if baseline_filepaths is None:
+        K_BASELINE_EFFECTIVE = int(tmp["is_baseline"].groupby(tmp[conc_col]).sum().min())
+    else:
+        K_BASELINE_EFFECTIVE = int(
+            tmp[tmp["is_baseline"]].groupby(conc_col, observed=True)["ct"].size().min()
+        ) if tmp["is_baseline"].any() else 0
+
+    # Enforce baseline adequacy for BOTH explicit and fallback baselines
+    baseline_counts = tmp[tmp["is_baseline"]].groupby(conc_col, observed=True)["ct"].size()
+    if baseline_counts.empty:
+        raise ValueError("Baseline produced an empty set after filtering to standards/date_min/etc.")
+    if int(baseline_counts.min()) < int(k_baseline_min):
+        raise ValueError(
+            f"Baseline too small: need >= {k_baseline_min} baseline runs per concentration; "
+            f"worst concentration has {int(baseline_counts.min())}"
+        )
+
+    mu0_agg = "median" if use_robust_sigma else "mean"
+    sigma0_agg: Callable[[pd.Series], float] = mad_sigma if use_robust_sigma else (lambda s: s.std(ddof=1))
+
+    baseline = (
+        tmp[tmp["is_baseline"]]
+        .groupby(conc_col, observed=True)["ct"]
+        .agg(mu0=mu0_agg, sigma0=sigma0_agg, n_baseline="size")
+        .reset_index()
+        .sort_values(conc_col)
+        .reset_index(drop=True)
+    )
+
+    # Robust sigma fallback: floor + pooled sigma across baseline residuals
+    sigma_floor = float(max(ct_q / 2.0, 0.005))
+    pooled_sigma = np.nan
+    base_only = tmp[tmp["is_baseline"]].copy()
+    if not base_only.empty:
+        mu_by = base_only.groupby(conc_col, observed=True)["ct"].median()
+        resid = (base_only.set_index(conc_col)["ct"] - mu_by).reset_index(drop=True)
+        pooled_sigma = mad_sigma(pd.Series(resid))
+
+    fallback_sigma = float(
+        max(
+            sigma_floor,
+            float(pooled_sigma) if (pooled_sigma is not None and np.isfinite(pooled_sigma) and pooled_sigma > 0) else 0.0,
+        )
+    )
+    baseline["sigma0"] = pd.to_numeric(baseline["sigma0"], errors="coerce")
+    baseline.loc[~np.isfinite(baseline["sigma0"]) | (baseline["sigma0"] <= 0), "sigma0"] = fallback_sigma
+    baseline.loc[baseline["sigma0"] < sigma_floor, "sigma0"] = sigma_floor
+
+    baseline["baseline_mode"] = "filepaths" if baseline_filepaths is not None else "earliest_k"
+    baseline["K_BASELINE_EFFECTIVE_min_per_conc"] = K_BASELINE_EFFECTIVE
+    baseline["mu0_method"] = mu0_agg
+    baseline["sigma0_method"] = "mad" if use_robust_sigma else "std"
+
+    # -------------------------
+    # 6) SPC
+    # -------------------------
+    spc_detail = (
+        tmp.merge(baseline[[conc_col, "mu0", "sigma0"]], on=conc_col, how="left")
+    )
+    spc_detail["finite_sigma0"] = np.isfinite(spc_detail["sigma0"].to_numpy(dtype=float)) & (spc_detail["sigma0"] > 0)
+
+    spc_detail["z"] = (spc_detail["ct"] - spc_detail["mu0"]) / spc_detail["sigma0"]
+    spc_detail["usable"] = spc_detail["finite_sigma0"] & np.isfinite(spc_detail["z"].to_numpy(dtype=float))
+    spc_detail["spc_flag"] = spc_detail["usable"] & spc_detail["z"].abs().ge(3)
+
+    spc_detail = spc_detail.sort_values(["run_seq", conc_col]).reset_index(drop=True)
+
+    spc_run = (
+        spc_detail.groupby(["run_seq", run_id_col, date_col], observed=True)
+        .agg(
+            n_conc=(conc_col, "nunique"),
+            n_conc_finite_sigma0=("finite_sigma0", "sum"),
+            n_usable=("usable", "sum"),
+            n_flag=("spc_flag", "sum"),
+            max_abs_z=("z", lambda s: np.nanmax(np.abs(s.to_numpy(dtype=float))) if np.isfinite(s).any() else np.nan),
+            mean_abs_z=("z", lambda s: np.nanmean(np.abs(s.to_numpy(dtype=float))) if np.isfinite(s).any() else np.nan),
+            is_current=("is_current", "max"),
+        )
+        .reset_index()
+        .sort_values("run_seq")
+    )
+    spc_run["run_fault_strong"] = spc_run.apply(
+        lambda r: confirm_rule(int(r["n_flag"]), int(r["n_usable"])),
+        axis=1
+    )
+
+    if folder_col is not None and folder_col in spc_detail.columns:
+        folder_map = spc_detail.groupby("run_seq", as_index=False)[folder_col].first()
+        spc_run = spc_run.merge(folder_map, on="run_seq", how="left")
+
+    # -------------------------
+    # 7) CUSUM
+    # -------------------------
+    keep_cols = [
+        "run_seq", run_id_col, date_col, conc_col, "ct", "n", "run_idx", "mu0", "sigma0",
+        "is_baseline", "finite_sigma0", "is_current", "usable"
+    ]
+    if folder_col is not None and folder_col in spc_detail.columns:
+        keep_cols.append(folder_col)
+
+    cusum_detail = spc_detail[keep_cols].copy()
+    cusum_detail["resid"] = cusum_detail["ct"] - cusum_detail["mu0"]
+    cusum_detail["usable"] = cusum_detail["usable"] & np.isfinite(cusum_detail["resid"].to_numpy(dtype=float))
+    cusum_detail["cusum_alarm"] = False
+
+    cusum_detail = cusum_detail.sort_values([conc_col, "run_seq"]).reset_index(drop=True)
+
+    for conc_val, idx in cusum_detail.groupby(conc_col, observed=True).groups.items():
+        idx = np.asarray(list(idx))
+        sigma = float(cusum_detail.loc[idx, "sigma0"].iloc[0])
+        resid = cusum_detail.loc[idx, "resid"].to_numpy(dtype=float)
+        cusum_detail.loc[idx, "cusum_alarm"] = cusum_flags(resid, sigma, k=k_drift, h=h_alarm)
+
+    cusum_detail["cusum_alarm"] = cusum_detail["usable"] & cusum_detail["cusum_alarm"]
+    cusum_detail = cusum_detail.sort_values(["run_seq", conc_col]).reset_index(drop=True)
+
+    cusum_run = (
+        cusum_detail.groupby(["run_seq", run_id_col, date_col], observed=True)
+        .agg(
+            n_conc=(conc_col, "nunique"),
+            n_conc_finite_sigma0=("finite_sigma0", "sum"),
+            n_usable=("usable", "sum"),
+            n_alarm=("cusum_alarm", "sum"),
+            is_current=("is_current", "max"),
+        )
+        .reset_index()
+        .sort_values("run_seq")
+    )
+    cusum_run["run_fault_strong"] = cusum_run.apply(
+        lambda r: confirm_rule(int(r["n_alarm"]), int(r["n_usable"])),
+        axis=1
+    )
+
+    if folder_col is not None and folder_col in cusum_detail.columns:
+        folder_map = cusum_detail.groupby("run_seq", as_index=False)[folder_col].first()
+        cusum_run = cusum_run.merge(folder_map, on="run_seq", how="left")
+
+    cusum_run["block"] = (cusum_run["run_fault_strong"] != cusum_run["run_fault_strong"].shift()).cumsum()
+    cusum_windows = (
+        cusum_run[cusum_run["run_fault_strong"]]
+        .groupby("block", as_index=False)
+        .agg(
+            start_run=("run_seq", "min"),
+            end_run=("run_seq", "max"),
+            start_date=(date_col, "min"),
+            end_date=(date_col, "max"),
+            n_runs=("run_seq", "size"),
+        )
+        .sort_values("start_run")
+        .reset_index(drop=True)
+    )
+
+    # Per-concentration alarm windows (diagnostic) (unchanged)
+    cusum_detail["alarm_block"] = (
+        (cusum_detail["cusum_alarm"] != cusum_detail.groupby(conc_col)["cusum_alarm"].shift())
+        .groupby(cusum_detail[conc_col]).cumsum()
+    )
+    cusum_windows_by_conc = (
+        cusum_detail[cusum_detail["cusum_alarm"]]
+        .groupby([conc_col, "alarm_block"], as_index=False)
+        .agg(
+            start_run=("run_seq", "min"),
+            end_run=("run_seq", "max"),
+            start_date=(date_col, "min"),
+            end_date=(date_col, "max"),
+            n_runs=("run_seq", "size"),
+        )
+        .sort_values([conc_col, "start_run"])
+        .reset_index(drop=True)
+    )
+
+    run_order_out = run_order.sort_values("run_seq").reset_index(drop=True)
+
+
+    # -------------------------
+    # 8) Curve-level monitoring using stored quantitation regression (std1, usr_std==1)
+    # -------------------------
+    grad_col = "SLR; log10(x); exc_std0; ct; grad"
+    yint_col = "SLR; log10(x); exc_std0; ct; y_int"
+    usr_std_col = "usr_std"
+
+    # baseline map per run_seq (same semantics as pointwise baseline)
+    run_baseline_map = (
+        tmp.groupby(["run_seq", run_id_col, date_col], observed=True)["is_baseline"]
+        .max()
+        .reset_index()
+    )
+    if folder_col is not None and folder_col in tmp.columns:
+        folder_map2 = (
+            tmp.groupby(["run_seq", run_id_col, date_col], observed=True)[folder_col]
+            .first()
+            .reset_index()
+        )
+        run_baseline_map = run_baseline_map.merge(folder_map2, on=["run_seq", run_id_col, date_col], how="left")
+
+    # extract a/b from stored regression columns (from d: standards-only rows)
+    curve_params = extract_curve_params_from_quant(
+        d,
+        grad_col=grad_col,
+        yint_col=yint_col,
+        usr_std_col=usr_std_col,
+        usr_std_value=1,
+    )
+
+    # attach run_seq via run_order_out
+    join_keys = [run_id_col, date_col]
+    if folder_col is not None and folder_col in curve_params.columns and folder_col in run_order_out.columns:
+        join_keys = [run_id_col, date_col, folder_col]
+    curve_params = curve_params.merge(run_order_out[join_keys + ["run_seq"]], on=join_keys, how="left")
+
+    # attach is_current
+    if mode == "realtime" and current_ids is not None:
+        curve_params["is_current"] = curve_params[run_id_col].astype(str).isin(current_ids)
+    else:
+        curve_params["is_current"] = False
+
+    # attach is_baseline via run_seq map
+    merge_keys = ["run_seq", run_id_col, date_col]
+    if folder_col is not None and folder_col in curve_params.columns and folder_col in run_baseline_map.columns:
+        merge_keys.append(folder_col)
+    
+    curve_params = curve_params.merge(
+        run_baseline_map[merge_keys + ["is_baseline"]],
+        on=merge_keys,
+        how="left",
+    )
+    curve_params["is_baseline"] = curve_params["is_baseline"].fillna(False).astype(bool)
+
+
+    # run SPC/CUSUM on a and b
+    if not curve_params.empty:
+        base_a, spc_a, cus_a = monitor_metric_spc_cusum(curve_params, "a")
+        base_b, spc_b, cus_b = monitor_metric_spc_cusum(curve_params, "b")
+
+        curve_baseline = pd.concat([base_a, base_b], ignore_index=True)
+        curve_spc_detail = pd.concat([spc_a, spc_b], ignore_index=True).sort_values(["run_seq", "metric"]).reset_index(drop=True)
+        curve_cusum_detail = pd.concat([cus_a, cus_b], ignore_index=True).sort_values(["run_seq", "metric"]).reset_index(drop=True)
+
+        curve_run = (
+            curve_spc_detail.merge(
+                curve_cusum_detail[["run_seq", "metric", "cusum_alarm"]],
+                on=["run_seq", "metric"],
+                how="left",
+            )
+            .groupby(["run_seq", run_id_col, date_col], observed=True)
+            .agg(
+                is_current=("is_current", "max"),
+                is_baseline=("is_baseline", "max"),
+                n_metrics=("metric", "nunique"),
+                n_spc=("spc_flag", "sum"),
+                n_cusum=("cusum_alarm", "sum"),
+                max_abs_z=("z", lambda s: np.nanmax(np.abs(s.to_numpy(dtype=float))) if np.isfinite(s).any() else np.nan),
+            )
+            .reset_index()
+            .sort_values("run_seq")
+        )
+        if folder_col is not None and folder_col in curve_params.columns:
+            fm = curve_params.groupby("run_seq", as_index=False)[folder_col].first()
+            curve_run = curve_run.merge(fm, on="run_seq", how="left")
+
+        curve_run["curve_fault_strong"] = (curve_run["n_spc"] > 0) | (curve_run["n_cusum"] > 0)
+
+    else:
+        curve_baseline = pd.DataFrame(columns=["metric", "mu0", "sigma0", "n_baseline", "sigma_floor", "mu0_method", "sigma0_method"])
+        curve_spc_detail = pd.DataFrame(columns=["run_seq", run_id_col, date_col, "metric", "mu0", "sigma0", "z", "usable", "spc_flag"])
+        curve_cusum_detail = pd.DataFrame(columns=["run_seq", run_id_col, date_col, "metric", "mu0", "sigma0", "resid", "usable", "cusum_alarm"])
+        curve_run = pd.DataFrame(columns=["run_seq", run_id_col, date_col, "curve_fault_strong"])
+
+
+    # -------------------------
+    # Standards audit: finalize and attach to outputs
+    # -------------------------
+    standards_audit = standards_audit_base.merge(concs_by_run, on=audit_keys, how="left")
+    standards_audit["concs"] = standards_audit["concs"].apply(lambda x: x if isinstance(x, list) else [])
+
+    audit_col_order = []
+    if folder_col is not None and folder_col in standards_audit.columns:
+        audit_col_order.append(folder_col)
+    audit_col_order += [run_id_col, "standard_id", "used?", "concs", "type", "batch"]
+    standards_audit = standards_audit[audit_col_order]
+
+    outputs: Dict[str, pd.DataFrame] = {
+        "run_order": run_order_out,
+        "coverage_summary": coverage_summary,
+        "baseline": baseline,
+        "spc_detail": spc_detail,
+        "spc_run": spc_run,
+        "cusum_detail": cusum_detail,
+        "cusum_run": cusum_run,
+        "cusum_windows": cusum_windows,
+        "cusum_windows_by_conc": cusum_windows_by_conc,
+        "standards_audit": standards_audit,
+        "curve_params": curve_params,
+        "curve_baseline": curve_baseline,
+        "curve_spc_detail": curve_spc_detail,
+        "curve_cusum_detail": curve_cusum_detail,
+        "curve_run": curve_run,
+
+    }
+    if threshold_summary is not None:
+        outputs["threshold_summary"] = threshold_summary
+
+    # -------------------------
+    # Realtime convenience outputs
+    # -------------------------
+    if mode == "realtime":
+        current_runs = run_order_out[run_order_out[run_id_col].astype(str).isin(current_ids)].copy()
+        current_runs = current_runs.sort_values("run_seq").reset_index(drop=True)
+
+        spc_cur = spc_run.merge(current_runs[["run_seq"]], on="run_seq", how="inner")
+        spc_cur = spc_cur.rename(columns={
+            "run_fault_strong": "spc_fault_strong",
+            "n_flag": "spc_n_flag",
+            "max_abs_z": "spc_max_abs_z",
+            "mean_abs_z": "spc_mean_abs_z"
+        })
+
+        cus_cur = cusum_run.merge(current_runs[["run_seq"]], on="run_seq", how="inner")
+        cus_cur = cus_cur.rename(columns={
+            "run_fault_strong": "cusum_fault_strong",
+            "n_alarm": "cusum_n_alarm"
+        })
+
+        current_verdict = (
+            current_runs.merge(
+                spc_cur[["run_seq", "spc_fault_strong", "spc_n_flag", "spc_max_abs_z", "spc_mean_abs_z"]],
+                on="run_seq", how="left"
+            )
+            .merge(
+                cus_cur[["run_seq", "cusum_fault_strong", "cusum_n_alarm"]],
+                on="run_seq", how="left"
+            )
+            .sort_values("run_seq")
+            .reset_index(drop=True)
+        )
+        
+        if "curve_run" in outputs and not outputs["curve_run"].empty:
+            current_verdict = current_verdict.merge(
+                outputs["curve_run"][["run_seq", "curve_fault_strong", "max_abs_z", "n_spc", "n_cusum"]],
+                on="run_seq",
+                how="left",
+            ).rename(columns={
+                "max_abs_z": "curve_max_abs_z",
+                "n_spc": "curve_n_spc",
+                "n_cusum": "curve_n_cusum",
+            })
+
+        outputs["current_runs"] = current_runs
+        outputs["current_verdict"] = current_verdict
+
+    # -------------------------
+    # Reorder columns for readability (requested)
+    # front: run_seq, expt_folder_txt, date
+    # back : filepath_csv (run_id_col)
+    # -------------------------
+    for k in ["run_order", "current_runs", "current_verdict",
+              "spc_detail", "spc_run", "cusum_detail", "cusum_run",
+              "curve_params", "curve_spc_detail", "curve_cusum_detail", "curve_run"]:
+
+        dfk = outputs.get(k)
+        if dfk is None:
+            continue
+        cols = dfk.columns.tolist()
+        front = [c for c in ["run_seq", "expt_folder_txt", "date"] if c in cols]
+        back = ["filepath_csv"] if "filepath_csv" in cols else []
+        mid = [c for c in cols if c not in front + back]
+        outputs[k] = dfk[front + mid + back]
+
+    return outputs
+
+
+
+
+# EXAMPLES
+# --------
+# Historical:
+# outputs = detect_standards_drift_spc_cusum(df=megatable_f, mode="historical")
+#
+# Realtime:
+# outputs = detect_standards_drift_spc_cusum(
+#     mode="realtime",
+#     archive_df=megatable_f,
+#     current_df=current_expt_df,
+#     baseline_filepaths=baseline_fp_list,
+# )
+
+# Version 3
+
+def detect_qc_drift_spc_cusum(
+    df: Optional[pd.DataFrame] = None,
+    *,
+    # Realtime mode inputs
+    archive_df: Optional[pd.DataFrame] = None,
+    current_df: Optional[pd.DataFrame] = None,
+    baseline_filepaths: Optional[Sequence[str]] = None,
+    mode: str = "historical",  # {"historical","realtime"}
+
+    # Column names (QC-specific)
+    date_col: str = "date",
+    run_id_col: str = "filepath_csv",
+    folder_col: Optional[str] = "expt_folder_txt",
+    sample_id_col: str = "sample_id",
+    tube_id_col: str = "tube_id",
+    position_col: str = "position",
+    ct_raw_col: str = "ct",
+    rep_id_col: str = "rep_id",
+    ct_mean_col: str = "ct; mean",
+
+    # Filtering
+    date_min: Union[str, pd.Timestamp] = "2025-01-01",
+
+    # QC target discovery / selection
+    qc_targets: Optional[Sequence[Tuple[str, object]]] = None,
+    top_n_qc: int = 3,
+    require_shared_across_archive_current: bool = True,
+
+    # Handling tube_id missingness
+    tube_id_missing_sentinel: str = "__NA__",
+    allow_missing_tube_id: bool = True,
+
+    # Positional drift behavior
+    positional_drift: bool = True,
+    compute_positional_deltas: bool = True,
+
+    # Minimum data requirements
+    k_baseline_min: int = 5,
+    k_baseline_max: int = 30,
+    k_baseline_frac: float = 1 / 3,
+    min_runs: int = 5,
+    min_obs_per_sensor: int = 5,
+
+    # Robust stats
+    use_robust_sigma: bool = True,
+    sigma_floor: float = 0.005,
+
+    # Run-level confirmation
+    min_sensor_confirm: int = 2,
+    min_frac_confirm: float = 0.0,
+
+    # CUSUM tuning
+    k_drift: float = 0.5,
+    h_alarm: float = 5.0,
+
+    # “Replicate gating” (actually position-based weighting/drop)
+    enable_replicate_gating: bool = True,
+    gating_mode: str = "soft",  # {"soft","hard","off"}
+    T_keep: float = 3.0,
+    T_drop: float = 4.0,
+    T_good: float = 2.0,
+    z_clip: float = 4.0,
+
+    # NEW: eligibility behavior in realtime
+    # - "archive_only": require >= min_obs_per_sensor in archive (non-current) only (original behavior)
+    # - "combined": require >= min_obs_per_sensor across archive+current (prevents empty eligibility in small baselines)
+    # - "baseline_only": require >= k_baseline_min in archive (aligns with baseline adequacy requirement)
+    realtime_eligibility_basis: str = "baseline_only",
+    # If True and no eligible sensors, auto-relax basis archive_only -> baseline_only -> combined
+    auto_relax_realtime_eligibility: bool = True,
+    realtime_allow_empty_sensors: bool = True,
+    enable_soft_alert: bool = True,
+) -> Dict[str, pd.DataFrame]:
+    """
+    QC drift detector with historical/realtime modes.
+
+    Implemented improvements:
+      - acceptance_view retains qc_key.
+      - Realtime baseline selection/stats computed from non-current runs only.
+      - Run summaries count distinct sensors via sensor_id.
+      - Baseline tables include sigma_floor_applied flags.
+      - Realtime eligibility can be based on archive-only, baseline-only, or combined to avoid empty eligibility
+        when archive has few runs (your reported failure mode).
+    """
+
+    # -------------------------
+    # Validate mode and inputs
+    # -------------------------
+    if mode not in {"historical", "realtime"}:
+        raise ValueError("mode must be one of {'historical','realtime'}")
+
+    if mode == "historical":
+        if df is None:
+            raise ValueError("mode='historical' requires df")
+        d_in = df.copy()
+        current_ids: Optional[set] = None
+        archive_ids: Optional[set] = None
+        archive_mask = None
+        current_mask = None
+    else:
+        if archive_df is None or current_df is None:
+            raise ValueError("mode='realtime' requires archive_df and current_df")
+        if run_id_col not in archive_df.columns or run_id_col not in current_df.columns:
+            raise KeyError(f"mode='realtime' requires run_id_col='{run_id_col}' in both archive_df and current_df")
+
+        d_in = pd.concat([archive_df, current_df], ignore_index=True, sort=False)
+
+        current_ids = set(pd.Series(current_df[run_id_col]).dropna().astype(str).unique())
+        archive_ids = set(pd.Series(archive_df[run_id_col]).dropna().astype(str).unique())
+
+        archive_mask = d_in[run_id_col].astype(str).isin(archive_ids)
+        current_mask = d_in[run_id_col].astype(str).isin(current_ids)
+
+        if require_shared_across_archive_current and (not archive_ids or not current_ids):
+            raise ValueError("require_shared_across_archive_current=True but archive/current run_id sets are empty after normalization.")
+
+    if realtime_eligibility_basis not in {"archive_only", "combined", "baseline_only"}:
+        raise ValueError("realtime_eligibility_basis must be one of {'archive_only','combined','baseline_only'}")
+
+    # -------------------------
+    # Helpers
+    # -------------------------
+    def mad_sigma(x: pd.Series) -> float:
+        xs = pd.to_numeric(x, errors="coerce").dropna()
+        if xs.shape[0] < 2:
+            return np.nan
+        med = float(np.median(xs.to_numpy()))
+        mad = float(np.median(np.abs(xs.to_numpy() - med)))
+        return 1.4826 * mad if mad > 0 else np.nan
+
+    def cusum_flags(resid: np.ndarray, sigma: float, k: float, h: float) -> np.ndarray:
+        if sigma is None or np.isnan(sigma) or sigma <= 0:
+            return np.zeros(len(resid), dtype=bool)
+        k_ct = k * sigma
+        h_ct = h * sigma
+        pos = neg = 0.0
+        out = np.zeros(len(resid), dtype=bool)
+        for i, v in enumerate(resid):
+            if np.isnan(v):
+                continue
+            pos = max(0.0, pos + (v - k_ct))
+            neg = min(0.0, neg + (v + k_ct))
+            if (pos > h_ct) or (abs(neg) > h_ct):
+                out[i] = True
+                pos = neg = 0.0
+        return out
+
+    def confirm_rule(n_bad: int, n_total: int) -> bool:
+        if n_total <= 0:
+            return False
+        if n_bad < int(min_sensor_confirm):
+            return False
+        if min_frac_confirm > 0 and (n_bad / n_total) < float(min_frac_confirm):
+            return False
+        return True
+
+    def normalize_tube_id(s: pd.Series) -> pd.Series:
+        if allow_missing_tube_id:
+            return s.astype(object).where(pd.notna(s), other=tube_id_missing_sentinel).astype(str)
+        return s
+
+    def make_qc_key(sample_id: pd.Series, tube_id: pd.Series) -> pd.Series:
+        sid = sample_id.astype(object).where(pd.notna(sample_id), other="").astype(str)
+        tid = normalize_tube_id(tube_id)
+        if not allow_missing_tube_id:
+            tid = tid.astype(str)
+        return (sid + "||" + tid).astype(str)
+
+    def make_sensor_id(df_: pd.DataFrame) -> pd.Series:
+        if positional_drift:
+            return df_["_qc_key"].astype(str) + "::" + df_[position_col].astype(str)
+        return df_["_qc_key"].astype(str)
+
+    # -------------------------
+    # Standardize columns and filter dates
+    # -------------------------
+    d = d_in.copy()
+
+    if date_col not in d.columns:
+        if folder_col is None or folder_col not in d.columns:
+            raise KeyError(f"'{date_col}' not found and cannot derive from folder_col")
+        d[date_col] = pd.to_datetime(
+            d[folder_col].astype(str).str.slice(0, 6),
+            format="%y%m%d",
+            errors="coerce",
+        )
+
+    d[date_col] = pd.to_datetime(d[date_col], errors="coerce")
+
+    if ct_raw_col not in d.columns:
+        raise KeyError(f"Required raw Ct column '{ct_raw_col}' not found")
+    d[ct_raw_col] = pd.to_numeric(d[ct_raw_col], errors="coerce")
+
+    for c in [run_id_col, sample_id_col, tube_id_col, position_col, rep_id_col]:
+        if c not in d.columns:
+            raise KeyError(f"Required column '{c}' not found")
+
+    date_min_ts = pd.to_datetime(date_min)
+    d = d[d[date_col].ge(date_min_ts)]
+
+    # mark current rows
+    if current_ids is not None:
+        d["_is_current"] = d[run_id_col].astype(str).isin(current_ids)
+    else:
+        d["_is_current"] = False
+
+    # handle missing tube_id if not allowed
+    if not allow_missing_tube_id:
+        d = d.dropna(subset=[tube_id_col])
+
+    d["_qc_key"] = make_qc_key(d[sample_id_col], d[tube_id_col])
+
+    # -------------------------
+    # Exclude standards from QC discovery (auto-selection)
+    # -------------------------
+    exclude_qc_sample_id_regex: str = r"^std.*\[.*\].*"
+    
+    if exclude_qc_sample_id_regex:
+        sid = d[sample_id_col].astype(str)
+        d = d[~sid.str.contains(exclude_qc_sample_id_regex, case=False, regex=True, na=False)].copy()
+
+    # -------------------------
+    # Discover / select QC targets
+    # -------------------------
+    if qc_targets is not None:
+        qc_key_list = [f"{str(sid)}||{str(tid) if pd.notna(tid) else tube_id_missing_sentinel}" for sid, tid in qc_targets]
+        qc_key_list = list(dict.fromkeys(qc_key_list))
+    else:
+        if mode == "realtime" and require_shared_across_archive_current and archive_mask is not None and current_mask is not None:
+            keys_archive = set(d.loc[archive_mask, "_qc_key"].dropna().astype(str).unique())
+            keys_current = set(d.loc[current_mask, "_qc_key"].dropna().astype(str).unique())
+            shared = keys_archive.intersection(keys_current)
+            d_shared = d[d["_qc_key"].astype(str).isin(shared)].copy()
+            if d_shared.empty:
+                raise ValueError("No shared QC targets found across archive and current after filtering. Provide qc_targets or relax require_shared_across_archive_current.")
+        else:
+            d_shared = d.copy()
+
+        cov = (
+            d_shared.dropna(subset=["_qc_key", run_id_col])
+            .groupby("_qc_key", observed=True)[run_id_col]
+            .nunique()
+            .rename("n_runs")
+            .sort_values(ascending=False)
+        )
+        qc_key_list = cov.head(int(top_n_qc)).index.astype(str).tolist()
+
+    if not qc_key_list:
+        raise ValueError("No QC targets identified. Provide qc_targets explicitly or ensure shared samples exist.")
+
+    d = d[d["_qc_key"].astype(str).isin(set(qc_key_list))].copy()
+
+    qc_targets_tbl = (
+        d[["_qc_key", sample_id_col, tube_id_col]]
+        .drop_duplicates()
+        .assign(tube_id_norm=lambda x: normalize_tube_id(x[tube_id_col]) if allow_missing_tube_id else x[tube_id_col].astype(str))
+    )
+    qc_targets_tbl["qc_key"] = qc_targets_tbl["_qc_key"]
+    qc_targets_tbl = qc_targets_tbl[["qc_key", sample_id_col, tube_id_col, "tube_id_norm"]].drop_duplicates().reset_index(drop=True)
+
+    # -------------------------
+    # Build run ordering (run_seq)
+    # -------------------------
+    run_id_fields = [run_id_col, date_col]
+    if folder_col is not None and folder_col in d.columns:
+        run_id_fields.append(folder_col)
+
+    run_order = (
+        d[run_id_fields]
+        .drop_duplicates()
+        .sort_values([date_col, run_id_col])
+        .reset_index(drop=True)
+    )
+    run_order["run_seq"] = np.arange(len(run_order), dtype=int)
+
+    if mode == "historical" and int(run_order.shape[0]) < int(min_runs):
+        raise ValueError(f"Need >= {min_runs} runs after filtering to QC targets; found {int(run_order.shape[0])}")
+
+    d = d.merge(run_order, on=run_id_fields, how="left")
+
+    # -------------------------
+    # View B: per-sensor per-run Ct (median)
+    # -------------------------
+    sensor_keys = ["_qc_key", position_col] if positional_drift else ["_qc_key"]
+
+    base_group = sensor_keys + ["run_seq", run_id_col, date_col]
+    if folder_col is not None and folder_col in d.columns:
+        base_group.append(folder_col)
+
+    wells = (
+        d.dropna(subset=[ct_raw_col, date_col, run_id_col, "run_seq"])
+        .groupby(base_group, observed=True, as_index=False)
+        .agg(ct=(ct_raw_col, "median"), n=(ct_raw_col, "size"), is_current=("_is_current", "max"))
+    )
+    wells["sensor_id"] = make_sensor_id(wells)
+
+    # -------------------------
+    # Eligibility filtering (fix for your failure mode)
+    # -------------------------
+    def eligible_set_for_basis(basis: str) -> set:
+        if mode != "realtime":
+            n_obs_all = wells.groupby(sensor_keys, observed=True)["run_seq"].nunique()
+            return set(n_obs_all[n_obs_all.ge(int(min_obs_per_sensor))].index.tolist())
+
+        if basis == "combined":
+            n_obs = wells.groupby(sensor_keys, observed=True)["run_seq"].nunique()
+            return set(n_obs[n_obs.ge(int(min_obs_per_sensor))].index.tolist())
+
+        noncur = wells[~wells["is_current"]].copy()
+        if noncur.empty:
+            return set()
+
+        if basis == "archive_only":
+            n_obs = noncur.groupby(sensor_keys, observed=True)["run_seq"].nunique()
+            return set(n_obs[n_obs.ge(int(min_obs_per_sensor))].index.tolist())
+
+        # baseline_only: align with baseline adequacy requirement rather than min_obs_per_sensor
+        n_obs = noncur.groupby(sensor_keys, observed=True)["run_seq"].nunique()
+        return set(n_obs[n_obs.ge(int(k_baseline_min))].index.tolist())
+
+    basis_try = [realtime_eligibility_basis]
+    if mode == "realtime" and auto_relax_realtime_eligibility:
+        # deterministic relaxation order
+        for b in ["archive_only", "baseline_only", "combined"]:
+            if b not in basis_try:
+                basis_try.append(b)
+
+    eligible_sensors = set()
+    used_basis = realtime_eligibility_basis
+    for b in basis_try:
+        es = eligible_set_for_basis(b)
+        if es:
+            eligible_sensors = es
+            used_basis = b
+            break
+
+    wells["eligible_sensor"] = wells.set_index(sensor_keys).index.isin(eligible_sensors)
+
+    # coverage summary reported on basis used
+    if mode == "realtime":
+        noncur = wells[~wells["is_current"]].copy()
+        if used_basis == "combined":
+            cov_src = wells
+        else:
+            cov_src = noncur
+        cov_n = cov_src.groupby(sensor_keys, observed=True)["run_seq"].nunique().rename("n_obs").reset_index()
+        cov_n["eligibility_basis_used"] = used_basis
+    else:
+        cov_n = wells.groupby(sensor_keys, observed=True)["run_seq"].nunique().rename("n_obs").reset_index()
+        cov_n["eligibility_basis_used"] = "combined"
+
+    coverage_summary = (
+        cov_n.assign(eligible=lambda x: x.set_index(sensor_keys).index.isin(eligible_sensors))
+        .sort_values(["eligible", "n_obs"], ascending=[False, False])
+        .reset_index(drop=True)
+    )
+    coverage_summary["min_obs_per_sensor"] = int(min_obs_per_sensor)
+    coverage_summary["k_baseline_min"] = int(k_baseline_min)
+    coverage_summary["positional_drift"] = bool(positional_drift)
+
+    wells = wells[wells["eligible_sensor"]].copy()
+    if wells.empty:
+        msg = (
+            "No eligible QC sensors after eligibility filtering. "
+            f"Eligibility basis tried={basis_try}. "
+            "This usually means the archive has too few runs per (qc_key, position) under positional_drift."
+        )
+    
+        if mode == "realtime" and realtime_allow_empty_sensors:
+            warnings.warn(msg)
+    
+            status = pd.DataFrame(
+                [
+                    {
+                        "status": "no_eligible_sensors",
+                        "message": msg,
+                        "eligibility_basis_tried": ",".join(basis_try),
+                        "positional_drift": bool(positional_drift),
+                        "min_obs_per_sensor": int(min_obs_per_sensor),
+                        "k_baseline_min": int(k_baseline_min),
+                    }
+                ]
+            )
+    
+            outputs: Dict[str, pd.DataFrame] = {
+                "run_order": run_order.sort_values("run_seq").reset_index(drop=True),
+                "qc_targets": qc_targets_tbl,
+                "coverage_summary": coverage_summary,
+                "status": status,
+                "baseline": pd.DataFrame(),
+                "spc_detail": pd.DataFrame(),
+                "spc_run": pd.DataFrame(),
+                "cusum_detail": pd.DataFrame(),
+                "cusum_run": pd.DataFrame(),
+                "acceptance_view": pd.DataFrame(),
+            }
+    
+            current_runs = run_order[run_order[run_id_col].astype(str).isin(current_ids)].copy()
+            current_runs = current_runs.sort_values("run_seq").reset_index(drop=True)
+    
+            outputs["current_runs"] = current_runs
+            outputs["current_verdict"] = current_runs.assign(
+                run_alert_soft_spc=False,
+                run_fault_strong_spc=False,
+                run_alert_soft_cusum=False,
+                run_fault_strong_cusum=False,
+                pause_recommended=False,
+            )
+            outputs["current_acceptance_view"] = pd.DataFrame()
+    
+            return outputs
+    
+        raise ValueError(msg)
+
+    # -------------------------
+    # Baseline marking and stats (non-current only in realtime)
+    # -------------------------
+    tmp_all = wells.sort_values(sensor_keys + ["run_seq"]).reset_index(drop=True)
+
+    if mode == "realtime":
+        tmp_base_src = tmp_all[~tmp_all["is_current"]].copy()
+        if tmp_base_src.empty:
+            raise ValueError("Realtime baseline source is empty after excluding current runs.")
+    else:
+        tmp_base_src = tmp_all.copy()
+
+    tmp_base_src = tmp_base_src.sort_values(sensor_keys + ["run_seq"]).reset_index(drop=True)
+    tmp_base_src["run_idx"] = tmp_base_src.groupby(sensor_keys, observed=True).cumcount() + 1
+
+    if baseline_filepaths is not None:
+        base_set = set([str(x) for x in baseline_filepaths])
+        tmp_base_src["is_baseline"] = tmp_base_src[run_id_col].astype(str).isin(base_set)
+        baseline_mode = "filepaths"
+    else:
+        min_pts = int(tmp_base_src.groupby(sensor_keys, observed=True)["ct"].size().min())
+        k_baseline = int(min(k_baseline_max, max(k_baseline_min, int(min_pts * k_baseline_frac))))
+        tmp_base_src["is_baseline"] = tmp_base_src["run_idx"].le(k_baseline)
+        baseline_mode = "earliest_k"
+
+    base_counts = tmp_base_src[tmp_base_src["is_baseline"]].groupby(sensor_keys, observed=True)["ct"].size()
+    if base_counts.empty:
+        raise ValueError("Baseline produced an empty set after QC filtering.")
+    if int(base_counts.min()) < int(k_baseline_min):
+        raise ValueError(
+            f"Baseline too small: need >= {k_baseline_min} baseline observations per sensor; "
+            f"worst sensor has {int(base_counts.min())}"
+        )
+
+    mu0_agg = "median" if use_robust_sigma else "mean"
+    sigma0_agg: Callable[[pd.Series], float] = mad_sigma if use_robust_sigma else (lambda s: s.std(ddof=1))
+
+    baseline_tbl = (
+        tmp_base_src[tmp_base_src["is_baseline"]]
+        .groupby(sensor_keys, observed=True)["ct"]
+        .agg(mu0=mu0_agg, sigma0=sigma0_agg, n_baseline="size")
+        .reset_index()
+    )
+    baseline_tbl["sigma0"] = pd.to_numeric(baseline_tbl["sigma0"], errors="coerce")
+    bad_sigma = (~np.isfinite(baseline_tbl["sigma0"])) | (baseline_tbl["sigma0"] <= 0) | (baseline_tbl["sigma0"] < float(sigma_floor))
+    baseline_tbl["sigma_floor_applied"] = bad_sigma.astype(bool)
+    baseline_tbl.loc[bad_sigma, "sigma0"] = float(sigma_floor)
+
+    baseline_tbl["baseline_mode"] = baseline_mode
+    baseline_tbl["mu0_method"] = "median" if use_robust_sigma else "mean"
+    baseline_tbl["sigma0_method"] = "mad" if use_robust_sigma else "std"
+    baseline_tbl["positional_drift"] = bool(positional_drift)
+
+    base_flag_map = tmp_base_src[sensor_keys + ["run_seq", "is_baseline"]].drop_duplicates()
+    tmp = tmp_all.merge(base_flag_map, on=sensor_keys + ["run_seq"], how="left")
+    tmp["is_baseline"] = tmp["is_baseline"].astype("boolean").fillna(False)
+
+    # -------------------------
+    # SPC detail
+    # -------------------------
+    spc_detail = tmp.merge(baseline_tbl[sensor_keys + ["mu0", "sigma0"]], on=sensor_keys, how="left")
+    spc_detail["sensor_id"] = make_sensor_id(spc_detail)
+    spc_detail["finite_sigma0"] = np.isfinite(spc_detail["sigma0"].to_numpy(dtype=float)) & (spc_detail["sigma0"] > 0)
+    spc_detail["z"] = (spc_detail["ct"] - spc_detail["mu0"]) / spc_detail["sigma0"]
+    spc_detail["usable"] = spc_detail["finite_sigma0"] & np.isfinite(spc_detail["z"].to_numpy(dtype=float))
+    spc_detail["spc_flag"] = spc_detail["usable"] & spc_detail["z"].abs().ge(3)
+    spc_detail = spc_detail.sort_values(["run_seq"] + sensor_keys).reset_index(drop=True)
+
+    spc_run = (
+        spc_detail.groupby(["run_seq", run_id_col, date_col], observed=True)
+        .agg(
+            n_sensors=("sensor_id", "nunique"),
+            n_usable=("usable", "sum"),
+            n_flag=("spc_flag", "sum"),
+            max_abs_z=("z", lambda s: np.nanmax(np.abs(s.to_numpy(dtype=float))) if np.isfinite(s).any() else np.nan),
+            mean_abs_z=("z", lambda s: np.nanmean(np.abs(s.to_numpy(dtype=float))) if np.isfinite(s).any() else np.nan),
+            is_current=("is_current", "max"),
+        )
+        .reset_index()
+        .sort_values("run_seq")
+    )
+    spc_run["run_fault_strong"] = spc_run.apply(lambda r: confirm_rule(int(r["n_flag"]), int(r["n_usable"])), axis=1)
+    if enable_soft_alert:
+        spc_run["run_alert_soft"] = spc_run["n_flag"].fillna(0).astype(int).ge(1)
+    else:
+        spc_run["run_alert_soft"] = False
+
+
+
+    if folder_col is not None and folder_col in spc_detail.columns:
+        folder_map = spc_detail.groupby("run_seq", as_index=False)[folder_col].first()
+        spc_run = spc_run.merge(folder_map, on="run_seq", how="left")
+
+    # -------------------------
+    # CUSUM detail
+    # -------------------------
+    cusum_detail = spc_detail.copy()
+    cusum_detail["resid"] = cusum_detail["ct"] - cusum_detail["mu0"]
+    cusum_detail["cusum_alarm"] = False
+    cusum_detail = cusum_detail.sort_values(sensor_keys + ["run_seq"]).reset_index(drop=True)
+
+    for _, idx in cusum_detail.groupby(sensor_keys, observed=True).groups.items():
+        idx = np.asarray(list(idx))
+        sigma = float(cusum_detail.loc[idx, "sigma0"].iloc[0])
+        resid = cusum_detail.loc[idx, "resid"].to_numpy(dtype=float)
+        cusum_detail.loc[idx, "cusum_alarm"] = cusum_flags(resid, sigma, k=k_drift, h=h_alarm)
+
+    cusum_detail["cusum_alarm"] = cusum_detail["usable"] & cusum_detail["cusum_alarm"]
+    cusum_detail = cusum_detail.sort_values(["run_seq"] + sensor_keys).reset_index(drop=True)
+
+    cusum_run = (
+        cusum_detail.groupby(["run_seq", run_id_col, date_col], observed=True)
+        .agg(
+            n_sensors=("sensor_id", "nunique"),
+            n_usable=("usable", "sum"),
+            n_alarm=("cusum_alarm", "sum"),
+            is_current=("is_current", "max"),
+        )
+        .reset_index()
+        .sort_values("run_seq")
+    )
+    cusum_run["run_fault_strong"] = cusum_run.apply(lambda r: confirm_rule(int(r["n_alarm"]), int(r["n_usable"])), axis=1)
+    if enable_soft_alert:
+        cusum_run["run_alert_soft"] = cusum_run["n_alarm"].fillna(0).astype(int).ge(1)
+    else:
+        cusum_run["run_alert_soft"] = False
+
+    if folder_col is not None and folder_col in cusum_detail.columns:
+        folder_map2 = cusum_detail.groupby("run_seq", as_index=False)[folder_col].first()
+        cusum_run = cusum_run.merge(folder_map2, on="run_seq", how="left")
+
+    # -------------------------
+    # Optional positional deltas (heuristic diagnostic)
+    # -------------------------
+    positional_deltas = pd.DataFrame()
+    if compute_positional_deltas:
+        pos = d[position_col].astype(str)
+        row = pos.str.extract(r"^([A-Ha-h])", expand=False).str.upper()
+        d["_qc_site"] = np.where(row.isin(list("ABCD")), "start", np.where(row.isin(list("EFGH")), "end", "unknown"))
+
+        site_grp = ["_qc_key", "_qc_site", "run_seq", run_id_col, date_col]
+        if folder_col is not None and folder_col in d.columns:
+            site_grp.append(folder_col)
+
+        site_ct = (
+            d.dropna(subset=[ct_raw_col])
+            .groupby(site_grp, observed=True, as_index=False)
+            .agg(ct=(ct_raw_col, "median"), n=(ct_raw_col, "size"), is_current=("_is_current", "max"))
+        )
+
+        piv = site_ct.pivot_table(
+            index=["_qc_key", "run_seq", run_id_col, date_col] + ([folder_col] if folder_col and folder_col in site_ct.columns else []),
+            columns="_qc_site",
+            values="ct",
+            aggfunc="first",
+            observed=True,
+        ).reset_index()
+
+        piv["delta_end_minus_start"] = piv.get("end", np.nan) - piv.get("start", np.nan)
+        positional_deltas = piv.rename(columns={"_qc_key": "qc_key"}).copy()
+        positional_deltas["positional_delta_mapping"] = "A-D=start; E-H=end (heuristic)"
+
+    # -------------------------
+    # View A: acceptance series + optional position-based gating
+    # -------------------------
+    rep_grp = ["_qc_key", rep_id_col, "run_seq", run_id_col, date_col]
+    if folder_col is not None and folder_col in d.columns:
+        rep_grp.append(folder_col)
+
+    reps = (
+        d.dropna(subset=[ct_raw_col, rep_id_col])
+        .groupby(rep_grp, observed=True, as_index=False)
+        .agg(ct_rep_mean=(ct_raw_col, "mean"), n_wells=(ct_raw_col, "size"), is_current=("_is_current", "max"))
+    )
+
+    acc_grp = ["_qc_key", "run_seq", run_id_col, date_col]
+    if folder_col is not None and folder_col in reps.columns:
+        acc_grp.append(folder_col)
+
+    acceptance_view = (
+        reps.groupby(acc_grp, observed=True, as_index=False)
+        .agg(ct_accept_mean=("ct_rep_mean", "mean"), n_rep_groups=("ct_rep_mean", "size"), is_current=("is_current", "max"))
+    )
+    acceptance_view["ct_accept_used"] = acceptance_view["ct_accept_mean"]
+    acceptance_view["gating_mode"] = "none"
+    acceptance_view["gating_basis"] = "none"
+
+    position_gating = pd.DataFrame()
+    if enable_replicate_gating and gating_mode in {"soft", "hard"}:
+        perpos = spc_detail.copy()
+        gkeys = ["_qc_key", "run_seq", run_id_col, date_col]
+        if folder_col is not None and folder_col in perpos.columns:
+            gkeys.append(folder_col)
+
+        def gate_one_group(g: pd.DataFrame):
+            gg = g.copy()
+            gg = gg[np.isfinite(gg["ct"]) & np.isfinite(gg["mu0"]) & np.isfinite(gg["sigma0"]) & (gg["sigma0"] > 0)].copy()
+            if gg.empty:
+                return (np.nan, "invalid", {})
+
+            if "z" not in gg.columns:
+                gg["z"] = (gg["ct"] - gg["mu0"]) / gg["sigma0"]
+
+            if gating_mode == "hard":
+                good = gg[gg["z"].abs().le(float(T_good))]
+                if not good.empty:
+                    keep = gg[gg["z"].abs().le(float(T_keep))].copy()
+                    if keep.empty:
+                        keep = good.copy()
+                    extreme = gg[gg["z"].abs().ge(float(T_drop))]
+                    if not extreme.empty and keep.shape[0] >= 1:
+                        keep = keep[keep["z"].abs().lt(float(T_drop))].copy()
+                        if keep.empty:
+                            return (np.nan, "invalid", {})
+                        ct_used = float(np.mean(keep["ct"].to_numpy()))
+                        return (ct_used, "hard_drop_extreme", {"n_positions": int(gg.shape[0]), "n_kept": int(keep.shape[0])})
+
+            zz = gg["z"].to_numpy(dtype=float)
+            if np.isfinite(float(z_clip)) and float(z_clip) > 0:
+                zz = np.clip(zz, -float(z_clip), float(z_clip))
+                ct_adj = gg["mu0"].to_numpy(dtype=float) + zz * gg["sigma0"].to_numpy(dtype=float)
+            else:
+                ct_adj = gg["ct"].to_numpy(dtype=float)
+
+            w = 1.0 / np.square(gg["sigma0"].to_numpy(dtype=float))
+            w[np.isnan(w) | ~np.isfinite(w) | (w <= 0)] = 0.0
+            ct_used = float(np.mean(ct_adj)) if float(w.sum()) <= 0 else float(np.sum(w * ct_adj) / np.sum(w))
+            return (ct_used, "soft_ivw" if gating_mode == "soft" else "soft_fallback", {"n_positions": int(gg.shape[0])})
+
+        rows = []
+        for _, grp in perpos.groupby(gkeys, observed=True):
+            ct_used, decision, audit = gate_one_group(grp)
+            out = {k: grp.iloc[0][k] for k in gkeys}
+            out.update({"ct_accept_used": ct_used, "gating_decision": decision, "gating_basis": "position", **audit})
+            rows.append(out)
+
+        position_gating = pd.DataFrame(rows)
+
+        if not position_gating.empty:
+            mkeys = ["_qc_key", "run_seq", run_id_col, date_col]
+            if folder_col is not None and folder_col in acceptance_view.columns and folder_col in position_gating.columns:
+                mkeys.append(folder_col)
+
+            # merge gated values without clobbering existing ct_accept_used
+            acceptance_view = acceptance_view.merge(
+                position_gating[mkeys + ["ct_accept_used", "gating_decision", "gating_basis"]],
+                on=mkeys,
+                how="left",
+                suffixes=("", "_gated"),
+            )
+            
+            # If merge created ct_accept_used_gated, use it; otherwise keep the pre-existing ct_accept_used
+            if "ct_accept_used_gated" in acceptance_view.columns:
+                acceptance_view["ct_accept_used"] = acceptance_view["ct_accept_used_gated"]
+            
+            # Fall back to raw mean when gated is missing/invalid
+            acceptance_view["ct_accept_used"] = pd.to_numeric(acceptance_view["ct_accept_used"], errors="coerce")
+            acceptance_view["ct_accept_used"] = acceptance_view["ct_accept_used"].where(
+                np.isfinite(acceptance_view["ct_accept_used"].to_numpy(dtype=float)),
+                other=acceptance_view["ct_accept_mean"],
+            )
+
+            acceptance_view["gating_mode"] = gating_mode
+            acceptance_view["gating_decision"] = acceptance_view.get("gating_decision", "none").fillna("none")
+            acceptance_view["gating_basis"] = acceptance_view.get("gating_basis", "none").fillna("none")
+
+    # Baseline on acceptance Ct series (non-current only in realtime)
+    acc = acceptance_view.copy().sort_values(["_qc_key", "run_seq"]).reset_index(drop=True)
+    acc_base_src = acc[~acc["is_current"]].copy() if mode == "realtime" else acc.copy()
+
+    acc_base_src = acc_base_src.sort_values(["_qc_key", "run_seq"]).reset_index(drop=True)
+    acc_base_src["run_idx"] = acc_base_src.groupby("_qc_key", observed=True).cumcount() + 1
+
+    if baseline_filepaths is not None:
+        base_set = set([str(x) for x in baseline_filepaths])
+        acc_base_src["is_baseline"] = acc_base_src[run_id_col].astype(str).isin(base_set)
+    else:
+        if not acc_base_src.empty:
+            min_pts = int(acc_base_src.groupby("_qc_key", observed=True)["ct_accept_used"].size().min())
+            k_baseline = int(min(k_baseline_max, max(k_baseline_min, int(min_pts * k_baseline_frac))))
+            acc_base_src["is_baseline"] = acc_base_src["run_idx"].le(k_baseline)
+        else:
+            acc_base_src["is_baseline"] = False
+
+    base_only = acc_base_src[acc_base_src["is_baseline"]].copy()
+
+    def mu_fn(s: pd.Series) -> float:
+        xs = pd.to_numeric(s, errors="coerce").dropna()
+        if xs.empty:
+            return np.nan
+        return float(np.median(xs.to_numpy())) if use_robust_sigma else float(xs.mean())
+
+    def sig_fn(s: pd.Series) -> float:
+        xs = pd.to_numeric(s, errors="coerce").dropna()
+        if xs.shape[0] < 2:
+            return np.nan
+        return float(mad_sigma(xs)) if use_robust_sigma else float(xs.std(ddof=1))
+
+    if base_only.empty:
+        acc_base = pd.DataFrame({"_qc_key": acc["_qc_key"].unique()})
+        acc_base["mu0_acc"] = np.nan
+        acc_base["sigma0_acc"] = float(sigma_floor)
+        acc_base["n_baseline_acc"] = 0
+        acc_base["sigma_floor_applied_acc"] = True
+    else:
+        acc_base = (
+            base_only.groupby("_qc_key", observed=True)
+            .agg(mu0_acc=("ct_accept_used", mu_fn), sigma0_acc=("ct_accept_used", sig_fn), n_baseline_acc=("ct_accept_used", "size"))
+            .reset_index()
+        )
+        acc_base["sigma0_acc"] = pd.to_numeric(acc_base["sigma0_acc"], errors="coerce")
+        bad_acc_sigma = (~np.isfinite(acc_base["sigma0_acc"])) | (acc_base["sigma0_acc"] <= 0) | (acc_base["sigma0_acc"] < float(sigma_floor))
+        acc_base["sigma_floor_applied_acc"] = bad_acc_sigma.astype(bool)
+        acc_base.loc[bad_acc_sigma, "sigma0_acc"] = float(sigma_floor)
+
+    acc = acc.merge(acc_base, on="_qc_key", how="left")
+    acc["z_acc"] = (acc["ct_accept_used"] - acc["mu0_acc"]) / acc["sigma0_acc"]
+    acc["spc_flag_acc"] = np.isfinite(acc["z_acc"].to_numpy(dtype=float)) & acc["z_acc"].abs().ge(3)
+
+    # FIX: retain qc_key properly
+    acceptance_view = acc.rename(columns={"_qc_key": "qc_key"}).copy()
+
+    # -------------------------
+    # Outputs
+    # -------------------------
+    outputs: Dict[str, pd.DataFrame] = {
+        "run_order": run_order.sort_values("run_seq").reset_index(drop=True),
+        "qc_targets": qc_targets_tbl,
+        "coverage_summary": coverage_summary,
+        "baseline": baseline_tbl,
+        "spc_detail": spc_detail,
+        "spc_run": spc_run,
+        "cusum_detail": cusum_detail,
+        "cusum_run": cusum_run,
+        "acceptance_view": acceptance_view,
+    }
+    if not position_gating.empty:
+        outputs["replicate_gating"] = position_gating.rename(columns={"_qc_key": "qc_key"}).copy()
+    if compute_positional_deltas and not positional_deltas.empty:
+        outputs["positional_deltas"] = positional_deltas
+
+    if mode == "realtime":
+        current_runs = run_order[run_order[run_id_col].astype(str).isin(current_ids)].copy()
+        current_runs = current_runs.sort_values("run_seq").reset_index(drop=True)
+
+        spc_cur = spc_run.merge(current_runs[["run_seq"]], on="run_seq", how="inner").copy()
+        cus_cur = cusum_run.merge(current_runs[["run_seq"]], on="run_seq", how="inner").copy()
+        acc_cur = acceptance_view.merge(current_runs[["run_seq"]], on="run_seq", how="inner").copy()
+
+        current_verdict = (
+            current_runs.merge(
+                spc_cur[["run_seq", "run_fault_strong", "run_alert_soft", "n_flag", "max_abs_z", "mean_abs_z"]],
+                on="run_seq",
+                how="left",
+            )
+            .merge(
+                cus_cur[["run_seq", "run_fault_strong", "run_alert_soft", "n_alarm"]],
+                on="run_seq",
+                how="left",
+                suffixes=("_spc", "_cusum"),
+            )
+            .sort_values("run_seq")
+            .reset_index(drop=True)
+        )
+
+        if enable_soft_alert:
+            current_verdict["pause_recommended"] = current_verdict["run_alert_soft_spc"].fillna(False)
+        else:
+            current_verdict["pause_recommended"] = False
+
+        outputs["current_runs"] = current_runs
+        outputs["current_verdict"] = current_verdict
+        outputs["current_acceptance_view"] = acc_cur
+
+    # -------------------------
+    # Reorder columns
+    # -------------------------
+    def reorder(df_: pd.DataFrame) -> pd.DataFrame:
+        cols = df_.columns.tolist()
+        front = [c for c in ["run_seq", folder_col, date_col] if c and c in cols]
+        back = [run_id_col] if run_id_col in cols else []
+        mid = [c for c in cols if c not in front + back]
+        return df_[front + mid + back]
+
+    for k in list(outputs.keys()):
+        if isinstance(outputs.get(k), pd.DataFrame) and not outputs[k].empty:
+            outputs[k] = reorder(outputs[k])
+
+    return outputs
+
+
+# ### Example
+# # Test historical mode
+# qc_output = detect_qc_drift_spc_cusum(df=master_table,
+#                                       mode="historical",
+#                                       qc_targets=qc_targets,
+#                                       positional_drift=True)
+
+# # Test comparison mode
+# qc_output = detect_qc_drift_spc_cusum(archive_df=baseline_df,
+#                                       current_df=comparison_df,
+#                                       mode="realtime",
+#                                       qc_targets=qc_targets,
+#                                       positional_drift=True)
+
+def load_miqe_headers(miqe_path: str | Path = 'headers_MIQE.txt') -> list:
+    """Load MIQE column filter list from headers_MIQE.txt.
+    
+    Parameters
+    ----------
+    miqe_path : str or Path
+        Path to headers_MIQE.txt. Defaults to the parent directory
+        (where ProxiPal.py lives).
+
+    Returns
+    -------
+    list of str
+        Column names to retain for MIQE-compliant output.
+    """
+    with open(miqe_path, 'r') as f:
+        headers = [line.strip() for line in f if line.strip()]
+    return headers
+
+
+def filter_miqe(
+    df: pd.DataFrame,
+    miqe_path: str | Path = 'headers_MIQE.txt',
+    extra_cols: list | None = None
+) -> pd.DataFrame:
+    """Filter a ProxiPal output DataFrame to MIQE-compliant columns.
+
+    Columns in headers_MIQE.txt that are absent from df are silently skipped
+    (e.g. melt curve columns will be absent if no melt was run).
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Full ProxiPal output table. usr_ignore filtering should already
+        have been applied before calling this function.
+    miqe_path : str or Path
+        Path to headers_MIQE.txt.
+    extra_cols : list of str, optional
+        Additional column names to retain beyond the MIQE set.
+        Useful for manuscript-specific variables (e.g. clinical metadata,
+        grouping variables) that are not part of the core MIQE checklist.
+
+    Returns
+    -------
+    pd.DataFrame
+        MIQE-filtered table, with any extra_cols appended.
+    """
+    miqe_headers = load_miqe_headers(miqe_path)
+
+    # merge and deduplicate, preserving MIQE order then extra_cols order
+    all_requested = miqe_headers + [c for c in (extra_cols or []) if c not in miqe_headers]
+
+    cols_present = [h for h in all_requested if h in df.columns]
+    cols_missing = [h for h in all_requested if h not in df.columns]
+
+    if cols_missing:
+        print(f'Note: {len(cols_missing)} requested headers not found in DataFrame:')
+        for c in cols_missing:
+            print(f'  - {c}')
+
+    return df[cols_present]
+
+
