@@ -285,6 +285,13 @@ function Install-ProxiPal {
 
     # --- 6. Setup script (mode, folders, packages)
     Write-Step 'Running ProxiPal setup'
+    # The setup script registers a 'ProxiPal' Jupyter kernel; remove it on
+    # rollback only if it didn't exist before.
+    $kernelDir = Join-Path $env:APPDATA 'jupyter\kernels\proxipal'
+    if (-not (Test-Path $kernelDir)) {
+        $k = $kernelDir
+        Add-Undo 'remove the ProxiPal Jupyter kernel' ({ if (Test-Path $k) { Remove-Item -Recurse -Force $k } }.GetNewClosure())
+    }
     $env:PYTHONUTF8 = '1'
     Push-Location $Target
     try {

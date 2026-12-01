@@ -14,6 +14,7 @@ ProxiPal Setup Script
 - Copies admin/templates/* into app/templates/ (updates existing)
 - Detects dependencies from the copied script
 - Advises user on missing packages, and optionally installs them
+- Registers a 'ProxiPal' Jupyter kernel for the Python running this script
 
 Added:
 - Prompts for research/dev when interactive (TTY)
@@ -289,6 +290,30 @@ NOTEBOOK_PACKAGES = ["ipywidgets", "ipykernel"]
 
 REQUIREMENTS_FILE = REPO_ROOT / "requirements.txt"
 
+# Jupyter kernel named in the ProxiPal notebooks' metadata, so VS Code and
+# browser Jupyter select this Python automatically.
+KERNEL_NAME = "proxipal"
+KERNEL_DISPLAY_NAME = "ProxiPal"
+
+
+def register_kernel() -> bool:
+    """
+    Registers (or re-points) the user-level 'ProxiPal' Jupyter kernel to the
+    Python running this script. Returns True on success.
+    """
+    print(f"\n🧠 Registering Jupyter kernel '{KERNEL_DISPLAY_NAME}' for {sys.executable}")
+    result = subprocess.run(
+        [sys.executable, "-m", "ipykernel", "install", "--user",
+         "--name", KERNEL_NAME, "--display-name", KERNEL_DISPLAY_NAME],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print("⚠️ Could not register the kernel; select a kernel manually in your notebook.")
+        print((result.stderr or result.stdout).strip())
+        return False
+    print(f"✅ {(result.stdout or '').strip() or 'Kernel registered.'}")
+    return True
+
 
 def check_dependencies(packages):
     """
@@ -500,6 +525,10 @@ def main(argv=None) -> int:
     if missing and args.install_deps:
         install_failed = not install_dependencies()
         missing = check_dependencies(required_packages)
+
+    # Step 6b: Register the ProxiPal Jupyter kernel (needs ipykernel)
+    if "ipykernel" not in missing:
+        register_kernel()
 
     # Step 7: Print next steps
     if install_failed:

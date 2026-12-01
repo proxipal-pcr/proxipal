@@ -223,6 +223,8 @@ Then, from a notebook:
 from ProxiPal import *
 ```
 
+The setup script registers a Jupyter kernel called **ProxiPal** for the Python it was run with, and the ProxiPal notebooks select it automatically. If a notebook reports that the kernel is missing, re-run `python proxipal_setup.py` with the Python that has ProxiPal's packages, or choose a kernel manually.
+
 Ensure your input data is placed under `app/data/` before execution.
 
 ---
