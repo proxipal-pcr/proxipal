@@ -170,19 +170,6 @@ function Install-ProxiPal {
     Write-Info "Log file: $LogFile"
 
     # --- 1. Questions
-    Write-Step 'Install location'
-    $default = Join-Path $env:USERPROFILE 'ProxiPal'
-    if (-not $InstallPath) {
-        $InstallPath = Read-Answer "    Install folder [$default]" $default
-    }
-    $InstallPath = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($InstallPath))
-    if ($env:OneDrive -and $InstallPath.StartsWith($env:OneDrive, [StringComparison]::OrdinalIgnoreCase)) {
-        Write-Warn 'This folder is inside OneDrive. It will work, but OneDrive will sync every file.'
-    }
-    if ($InstallPath.Length -gt 100) {
-        Write-Warn 'This path is long; Windows limits paths to 260 characters, which some files may exceed.'
-    }
-
     if (-not $Mode) {
         Write-Step 'Mode'
         Write-Info 'research    - git push disabled. Safe for analysis and real data. (recommended)'
@@ -191,9 +178,38 @@ function Install-ProxiPal {
         $Mode = if ($m.StartsWith('d')) { 'dev' } else { 'research' }
     }
     $folderName = if ($Mode -eq 'dev') { 'proxipal-dev' } else { 'proxipal-rm' }
-    $Target = Join-Path $InstallPath $folderName
-    if (Test-Path $Target) {
-        throw "$Target already exists. To update it, run 'git pull' and 'python proxipal_setup.py' inside it; to reinstall, choose another folder or remove it first."
+
+    # Ask for a folder until it is a recommended one, or the user exits.
+    Write-Step 'Install location'
+    $default = Join-Path $env:USERPROFILE 'ProxiPal'
+    $oneDrives = @($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer) | Where-Object { $_ }
+    while ($true) {
+        if (-not $InstallPath) {
+            $InstallPath = Read-Answer "    Install folder [$default]" $default
+        }
+        $InstallPath = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($InstallPath))
+        $Target = Join-Path $InstallPath $folderName
+
+        $problems = @()
+        foreach ($od in $oneDrives) {
+            if ($InstallPath.StartsWith($od, [StringComparison]::OrdinalIgnoreCase)) {
+                $problems += 'This folder is inside OneDrive, which would sync tens of thousands of files and can lock files while they install.'
+                break
+            }
+        }
+        if ($InstallPath.Length -gt 100) {
+            $problems += 'This path is long; Windows limits paths to 260 characters, which some files may exceed.'
+        }
+        if (Test-Path $Target) {
+            $problems += "$Target already exists. To update an existing install, run 'git pull' and 'python proxipal_setup.py' inside it instead."
+        }
+        if (-not $problems) { break }
+
+        foreach ($p in $problems) { Write-Warn $p }
+        if ($Yes) { throw 'The install folder is not recommended (see warnings above); run again with a different -InstallPath.' }
+        $c = (Read-Answer '    [R]e-enter a different folder, or [E]xit the installer? [R]' 'r').ToLower()
+        if ($c.StartsWith('e')) { Write-Info 'Exited; nothing was changed.'; $script:Finished = $true; return 0 }
+        $InstallPath = $null
     }
 
     $Miniforge = Find-Miniforge
