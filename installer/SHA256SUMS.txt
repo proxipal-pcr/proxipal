@@ -1,2 +1,2 @@
 969b6b1d9fe2c142adfd28dc795760904eaf7c069d3d646bf8793e467f121fcd  ProxiPal_Install_Windows.cmd
-d39dc7250c785830321bd17a53a1bc0da7e14e2ed28cac55a87f2056da038afb  vscode/proxipal-vscode.vsix
+e8c129b055d101b6c6781557a17ca60593d723ffa91fc9f8930aa693832eb5db  vscode/proxipal-vscode.vsix

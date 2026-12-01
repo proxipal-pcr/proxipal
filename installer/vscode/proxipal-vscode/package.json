@@ -2,7 +2,7 @@
   "name": "proxipal-vscode",
   "displayName": "ProxiPal for VS Code",
   "description": "Collapses code cells (not Markdown) in Jupyter notebooks, and sets up the ProxiPal window layout when a ProxiPal workspace opens.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "proxipal",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/proxipal-pcr/proxipal" },

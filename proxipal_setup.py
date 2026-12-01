@@ -25,12 +25,16 @@ Added:
     --mode research|dev   skip the environment prompt
     --path PATH           workspace location (default: this clone's folder)
     --install-deps        pip install requirements.txt into this Python
+    --vscode-extension    install the ProxiPal VS Code extension without asking
+                          (an installed older version is always updated)
     --yes                 accept defaults for any remaining prompts
   Run with no arguments for the original interactive behaviour.
 """
 
 import os
+import re
 import sys
+import json
 import argparse
 import importlib
 import ast
@@ -371,6 +375,86 @@ def _ask(question: str, default: str, assume_yes: bool) -> str:
         return default
 
 
+# ------------------------------
+# VS Code extension
+# ------------------------------
+# "ProxiPal for VS Code" opens the ProxiPal workspace layout (landing page,
+# report, terminal with the ProxiPal Python) and collapses notebook code cells.
+EXTENSION_ID = "proxipal.proxipal-vscode"
+EXTENSION_VSIX = REPO_ROOT / "installer" / "vscode" / "proxipal-vscode.vsix"
+EXTENSION_PACKAGE = REPO_ROOT / "installer" / "vscode" / "proxipal-vscode" / "package.json"
+
+
+def find_vscode_cli() -> str | None:
+    """VS Code's 'code' command, or None if VS Code isn't installed."""
+    for name in ("code", "code.cmd"):
+        found = shutil.which(name)
+        if found:
+            return found
+    candidates = []
+    if os.name == "nt":
+        if os.environ.get("LOCALAPPDATA"):  # per-user install (the default)
+            candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd")
+        if os.environ.get("ProgramFiles"):  # all-users install
+            candidates.append(Path(os.environ["ProgramFiles"]) / "Microsoft VS Code" / "bin" / "code.cmd")
+    elif sys.platform == "darwin":
+        candidates.append(Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"))
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return None
+
+
+def _version_tuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def installed_extension_version(code: str) -> str | None:
+    result = subprocess.run([code, "--list-extensions", "--show-versions"],
+                            capture_output=True, text=True, errors="replace")
+    for line in result.stdout.splitlines():
+        ext, _, version = line.strip().partition("@")
+        if ext.lower() == EXTENSION_ID:
+            return version
+    return None
+
+
+def setup_vscode_extension(install_requested: bool, assume_yes: bool) -> None:
+    """
+    Updates the ProxiPal VS Code extension if an older version is installed.
+    If it isn't installed: installs it when requested (--vscode-extension),
+    otherwise asks (default: no). Skipped if VS Code isn't installed.
+    """
+    if not EXTENSION_VSIX.exists() or not EXTENSION_PACKAGE.exists():
+        return
+    code = find_vscode_cli()
+    if not code:
+        if install_requested:
+            print("\n⚠️ VS Code not found; install VS Code, then run this script again.")
+        return
+    latest = json.loads(EXTENSION_PACKAGE.read_text(encoding="utf-8"))["version"]
+    installed = installed_extension_version(code)
+    if installed and _version_tuple(installed) >= _version_tuple(latest):
+        print(f"\n✅ ProxiPal VS Code extension is up to date ({installed}).")
+        return
+    if installed:
+        print(f"\n🧩 Updating the ProxiPal VS Code extension ({installed} -> {latest})")
+    else:
+        if not install_requested:
+            answer = _ask("\n🧩 Install the ProxiPal VS Code extension? It sets up the ProxiPal "
+                          "workspace (ProxiPal.code-workspace) and collapses code cells in "
+                          "notebooks. [y/N]: ", "n", assume_yes).lower()
+            if answer not in ("y", "yes"):
+                return
+        print(f"\n🧩 Installing the ProxiPal VS Code extension ({latest})")
+    result = subprocess.run([code, "--install-extension", str(EXTENSION_VSIX), "--force"],
+                            capture_output=True, text=True, errors="replace")
+    if result.returncode == 0:
+        print("✅ Done. Open ProxiPal.code-workspace to use ProxiPal in VS Code.")
+    else:
+        print("⚠️ Could not install the extension:\n" + (result.stderr or result.stdout).strip())
+
+
 # # ------------------------------
 # # Main
 # # ------------------------------
@@ -449,6 +533,8 @@ def parse_args(argv=None):
                         help="workspace location (default: this clone's folder)")
     parser.add_argument("--install-deps", action="store_true",
                         help="pip install requirements.txt into the Python running this script")
+    parser.add_argument("--vscode-extension", action="store_true",
+                        help="install the ProxiPal VS Code extension without asking")
     parser.add_argument("--yes", action="store_true",
                         help="accept defaults for any remaining prompts")
     return parser.parse_args(argv)
@@ -538,6 +624,9 @@ def main(argv=None) -> int:
                                 capture_output=True, text=True)
         print(("✅ " if result.returncode == 0 else "⚠️ ") + (result.stdout or result.stderr).strip())
 
+    # Step 6d: ProxiPal VS Code extension (update if installed; offer otherwise)
+    setup_vscode_extension(args.vscode_extension, args.yes)
+
     # Step 7: Print next steps
     if install_failed:
         print("⚠️ Setup finished, but package installation failed (see above).")
@@ -549,6 +638,7 @@ def main(argv=None) -> int:
     print(f"   1. Navigate to: {proxipal_file.parent}")
     print( "   2. Start Jupyter: jupyter notebook   (or open a notebook in your editor)")
     print( "   3. In a notebook:  from ProxiPal import *")
+    print(f"   VS Code: open {REPO_ROOT / 'ProxiPal.code-workspace'}")
     return 1 if (missing or install_failed) else 0
 
 

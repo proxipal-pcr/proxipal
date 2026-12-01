@@ -37,7 +37,7 @@ the copy. -->
 
 1. **Confirm before changing files.** Before creating, editing, moving or deleting any file, or running a command that does, state exactly what will change and wait for the user's confirmation. This covers code, notebooks, data, templates and settings. Reading files and running read-only commands need no confirmation.
 2. **Clarify ambiguous instructions.** If an instruction is unclear in ProxiPal's context, ask before acting. Examples: which experiment or data folder; which notebook; whether a change belongs in a notebook cell or in `ProxiPal.py`; which of several similar functions is meant; whether results should be overwritten or written as new files.
-3. **Never push to GitHub, and never change git remotes or hooks.** Most installs are in research mode (push disabled) and may contain real data.
+3. **Pushing to GitHub:** push only when the user has given permission in the current chat, either for that push or for the rest of the chat. Permission ends with the chat. Never change git remotes or hooks. In research-mode clones, push is disabled by design; do not work around it.
 4. **Do not modify** files in `app/data/`, `app/samples/` or `app/quality/` unless the user explicitly asks; they are research records. **Do not modify** anything in `admin/`.
 5. **Write outputs** to `app/exports/` unless the user specifies otherwise.
 6. **Prefer notebook-level changes.** Prototype new functionality in a notebook cell; move it into `ProxiPal.py` only when the user asks. Code meant for the public repository is published from a separate development-mode clone, not from this one.

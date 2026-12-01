@@ -6,6 +6,7 @@
 const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 const TERMINAL_NAME = 'ProxiPal';
 // Notebooks can take several seconds to render while extensions load at
@@ -70,6 +71,38 @@ function configuredPython(folder) {
   return p && p !== 'python' && fs.existsSync(p) ? p : undefined;
 }
 
+// Jupyter's per-user data folders, where kernels are registered.
+function jupyterDataDirs() {
+  const dirs = [];
+  if (process.env.JUPYTER_DATA_DIR) dirs.push(process.env.JUPYTER_DATA_DIR);
+  const home = os.homedir();
+  if (process.platform === 'win32') {
+    if (process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, 'jupyter'));
+  } else if (process.platform === 'darwin') {
+    dirs.push(path.join(home, 'Library', 'Jupyter'));
+  } else {
+    dirs.push(path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'jupyter'));
+  }
+  return dirs;
+}
+
+// Python of this computer's 'ProxiPal' Jupyter kernel, which
+// proxipal_setup.py registers in every kind of install. Used when there is
+// no installer-written settings file (conventional installs, shared folders):
+// each computer reads its own kernel, and nothing is written to the project.
+function kernelPython() {
+  for (const dir of jupyterDataDirs()) {
+    try {
+      const spec = JSON.parse(fs.readFileSync(path.join(dir, 'kernels', 'proxipal', 'kernel.json'), 'utf8'));
+      const python = spec.argv && spec.argv[0];
+      if (python && path.isAbsolute(python) && fs.existsSync(python)) return python;
+    } catch (_) {
+      // No kernel registered in this folder.
+    }
+  }
+  return undefined;
+}
+
 // Waits for the Python extension and, once per workspace, selects the
 // configured interpreter so VS Code doesn't start without one.
 async function selectPython(context, folder, pythonPath) {
@@ -85,35 +118,46 @@ async function selectPython(context, folder, pythonPath) {
   }
 }
 
-// Folder of the environment that contains pythonPath.
+// Folder of the environment that contains pythonPath: conda on Windows keeps
+// python.exe in the environment folder; venvs (and all environments on
+// macOS/Linux) keep it in Scripts\ or bin/.
 function envDir(pythonPath) {
-  return process.platform === 'win32' ? path.dirname(pythonPath) : path.dirname(path.dirname(pythonPath));
+  const dir = path.dirname(pythonPath);
+  const base = path.basename(dir).toLowerCase();
+  return base === 'scripts' || base === 'bin' ? path.dirname(dir) : dir;
+}
+
+function isCondaEnv(pythonPath) {
+  return fs.existsSync(path.join(envDir(pythonPath), 'conda-meta'));
 }
 
 // Folders that make the environment's python, pip and jupyter the default.
 function envPathDirs(pythonPath) {
   const env = envDir(pythonPath);
   return process.platform === 'win32'
-    ? [env, path.join(env, 'Scripts'), path.join(env, 'Library', 'bin')]
+    ? [env, path.join(env, 'Scripts'), path.join(env, 'Library', 'bin')].filter((d) => fs.existsSync(d))
     : [path.join(env, 'bin')];
 }
 
 // Shell command that activates the environment, then clears the screen so
-// the user sees a clean prompt: `conda activate` if conda is set up in the
-// shell; otherwise put the environment first on PATH and show its name in
-// the prompt, as conda would.
+// the user sees a clean prompt. Conda environments use `conda activate` if
+// conda is set up in the shell; otherwise (and for venvs) the environment is
+// put first on PATH and its name shown in the prompt, as conda would.
 function activationCommand(pythonPath) {
   const env = envDir(pythonPath);
-  const name = path.basename(env);
+  const name = path.basename(env).replace(/["'`$]/g, '');
+  const conda = isCondaEnv(pythonPath);
   if (process.platform === 'win32') {
     const q = (s) => `'${s.replace(/'/g, "''")}'`;
-    const dirs = envPathDirs(pythonPath).join(';') + ';';
-    return `if (Get-Command conda -ErrorAction SilentlyContinue) { conda activate ${q(env)} } ` +
-      `else { $env:PATH = ${q(dirs)} + $env:PATH; ` +
-      `function global:prompt { "(${name.replace(/"/g, '')}) PS $($PWD.Path)> " } }; Clear-Host`;
+    const pathCmd = `$env:PATH = ${q(envPathDirs(pythonPath).join(';') + ';')} + $env:PATH; ` +
+      `function global:prompt { "(${name}) PS $($PWD.Path)> " }`;
+    return conda
+      ? `if (Get-Command conda -ErrorAction SilentlyContinue) { conda activate ${q(env)} } else { ${pathCmd} }; Clear-Host`
+      : `${pathCmd}; Clear-Host`;
   }
   const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
-  return `conda activate ${q(env)} 2>/dev/null || export PATH=${q(envPathDirs(pythonPath)[0])}:"$PATH"; clear`;
+  const pathCmd = `export PATH=${q(envPathDirs(pythonPath)[0])}:"$PATH"`;
+  return conda ? `conda activate ${q(env)} 2>/dev/null || ${pathCmd}; clear` : `${pathCmd}; clear`;
 }
 
 // ---------------------------------------------------------------- layout
@@ -123,7 +167,9 @@ async function openLayout(context) {
   const landing = config().get('landingNotebook');
   if (!folder || !landing) return;
   const root = folder.uri.fsPath;
-  const pythonPath = configuredPython(folder);
+  // Installer installs write the Python to .vscode/settings.json; otherwise
+  // use this computer's ProxiPal kernel.
+  const pythonPath = configuredPython(folder) || kernelPython();
 
   // Landing notebook in the main editor area (first, so the window isn't
   // empty while the Python extension loads).

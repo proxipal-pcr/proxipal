@@ -112,7 +112,10 @@ python proxipal_setup.py --mode research --yes --install-deps
 | `--mode research` / `--mode dev` | Skip the environment prompt |
 | `--path PATH` | Workspace location (default: the clone's folder) |
 | `--install-deps` | `pip install -r requirements.txt` into the Python running the script |
+| `--vscode-extension` | Install the ProxiPal VS Code extension without asking (see section 7) |
 | `--yes` | Accept defaults for any remaining prompts |
+
+The script also registers a Jupyter kernel called **ProxiPal** for the Python it runs with, and refreshes the function index that AI assistants use (`app/python/ProxiPal_function_index.md`).
 
 ---
 
@@ -236,6 +239,13 @@ The setup script registers a Jupyter kernel called **ProxiPal** for the Python i
 
 Ensure your input data is placed under `app/data/` before execution.
 
+### In VS Code
+
+1. Install [VS Code](https://code.visualstudio.com/), then run the setup script and answer **y** when it offers the **ProxiPal VS Code extension** (or run it with `--vscode-extension`).
+2. Open `ProxiPal.code-workspace` in the project folder (double-click it, or **File → Open Workspace from File…**). Accept VS Code's offer to install the recommended **Python** and **Jupyter** extensions, and choose **Yes, I trust the authors**.
+
+The workspace opens the landing page (`ProxiPal_Landing_Page.ipynb`) with the report notebook behind it, a **ProxiPal** terminal in the project folder with ProxiPal's Python active, and the AI chat panel. The extension finds ProxiPal's Python through the **ProxiPal** kernel registered on your computer, so run the setup script with the Python that has ProxiPal's packages. It also collapses code cells when any notebook opens.
+
 ---
 
 ## 🔄 8. Updating ProxiPal
@@ -247,7 +257,24 @@ git pull origin main
 python proxipal_setup.py
 ```
 
-Your data and runtime files are preserved.
+Your data and runtime files are preserved, with one exception: the setup script copies the templates in `admin/templates/` over files **with the same name** in `app/templates/`. If you have changed a template in `app/templates/`, save it under a different name first.
+
+If you use VS Code, the setup script also updates the ProxiPal VS Code extension when a newer version has arrived.
+
+If `git pull` stops with "Your local changes … would be overwritten", Git is protecting a file you changed that the update also changes (for example a notebook you saved with results). Save a copy of that file elsewhere, restore the original (`git checkout -- <file>`), run `git pull` again, then compare and copy back what you need.
+
+### Shared project folders (e.g. OneDrive, network drives)
+
+- One person (usually the admin) runs `git pull` and the setup script, ideally with syncing paused.
+- Everyone else sets up only their own computer, without running the setup script in the shared folder. From the project folder, using the Python that has ProxiPal's packages:
+
+  ```bash
+  python -m ipykernel install --user --name proxipal --display-name ProxiPal
+  code --install-extension installer/vscode/proxipal-vscode.vsix
+  ```
+
+  The second line is only needed for VS Code. Repeat it after updates to get a newer extension.
+- The AI instructions switch on the landing page applies to everyone using the folder.
 
 ---
 
