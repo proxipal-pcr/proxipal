@@ -13,7 +13,12 @@
 		"proxipal.collapseCodeCellsOnOpen": true,
 
 		"terminal.integrated.cwd": "${workspaceFolder}",
-		"python.terminal.activateEnvironment": true,
+		// The ProxiPal extension activates the ProxiPal environment in the
+		// ProxiPal terminal itself. The Python extensions' own activation is
+		// turned off: it runs `conda activate`, which fails when Miniforge is
+		// not on PATH (the installer doesn't add it).
+		"python.terminal.activateEnvironment": false,
+		"python-envs.terminal.autoActivationType": "off",
 		"jupyter.widgetScriptSources": ["jsdelivr.com", "unpkg.com"],
 
 		"files.exclude": {

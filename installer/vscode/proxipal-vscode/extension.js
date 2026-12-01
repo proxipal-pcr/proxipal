@@ -72,19 +72,35 @@ async function selectPython(context, folder, pythonPath) {
   }
 }
 
-// Shell command that activates the environment containing pythonPath:
-// `conda activate` if conda is set up in the shell, otherwise put the
-// environment first on PATH (enough for python, pip and jupyter).
+// Folder of the environment that contains pythonPath.
+function envDir(pythonPath) {
+  return process.platform === 'win32' ? path.dirname(pythonPath) : path.dirname(path.dirname(pythonPath));
+}
+
+// Folders that make the environment's python, pip and jupyter the default.
+function envPathDirs(pythonPath) {
+  const env = envDir(pythonPath);
+  return process.platform === 'win32'
+    ? [env, path.join(env, 'Scripts'), path.join(env, 'Library', 'bin')]
+    : [path.join(env, 'bin')];
+}
+
+// Shell command that activates the environment, then clears the screen so
+// the user sees a clean prompt: `conda activate` if conda is set up in the
+// shell; otherwise put the environment first on PATH and show its name in
+// the prompt, as conda would.
 function activationCommand(pythonPath) {
+  const env = envDir(pythonPath);
+  const name = path.basename(env);
   if (process.platform === 'win32') {
-    const env = path.dirname(pythonPath);
     const q = (s) => `'${s.replace(/'/g, "''")}'`;
+    const dirs = envPathDirs(pythonPath).join(';') + ';';
     return `if (Get-Command conda -ErrorAction SilentlyContinue) { conda activate ${q(env)} } ` +
-      `else { $env:PATH = ${q(`${env};${env}\\Scripts;${env}\\Library\\bin;`)} + $env:PATH }`;
+      `else { $env:PATH = ${q(dirs)} + $env:PATH; ` +
+      `function global:prompt { "(${name.replace(/"/g, '')}) PS $($PWD.Path)> " } }; Clear-Host`;
   }
-  const env = path.dirname(path.dirname(pythonPath));
   const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
-  return `conda activate ${q(env)} 2>/dev/null || export PATH=${q(`${env}/bin`)}:"$PATH"`;
+  return `conda activate ${q(env)} 2>/dev/null || export PATH=${q(envPathDirs(pythonPath)[0])}:"$PATH"; clear`;
 }
 
 // ---------------------------------------------------------------- layout
@@ -117,6 +133,11 @@ async function openLayout(context) {
       const cwd = path.join(root, config().get('terminalFolder') || '.');
       const options = { name: TERMINAL_NAME, cwd };
       if (process.platform === 'win32') options.shellPath = 'powershell.exe';
+      // Start with the environment on PATH, so python works even before
+      // the activation command below runs.
+      if (pythonPath) {
+        options.env = { PATH: [...envPathDirs(pythonPath), process.env.PATH || ''].join(path.delimiter) };
+      }
       term = vscode.window.createTerminal(options);
     }
     // Also for a terminal VS Code restored from last session: its shell is
