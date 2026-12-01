@@ -136,18 +136,36 @@ async function openLayout(context) {
     vscode.window.showWarningMessage(`ProxiPal: could not open ${landing} (${err.message || err}).`);
   }
 
-  // Landing page, rendered, as the front tab (the notebook is one tab behind).
+  // Landing page as the front tab (the report notebook is one tab behind).
+  // A landing notebook is run after the interpreter is selected, so its
+  // widgets (e.g. the AI instructions switch) appear.
   const page = config().get('landingPage');
-  if (page && fs.existsSync(path.join(root, page))) {
+  const pageUri = page && fs.existsSync(path.join(root, page)) ? vscode.Uri.file(path.join(root, page)) : undefined;
+  const pageIsNotebook = pageUri && page.toLowerCase().endsWith('.ipynb');
+  if (pageUri) {
     try {
-      await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(path.join(root, page)));
-    } catch (_) {
-      // Markdown preview unavailable; the notebook stays in front.
+      if (pageIsNotebook) {
+        const doc = await vscode.workspace.openNotebookDocument(pageUri);
+        await vscode.window.showNotebookDocument(doc, { preview: false });
+        if (config().get('collapseCodeCellsOnOpen')) collapseSoon(pageUri);
+      } else {
+        await vscode.commands.executeCommand('markdown.showPreview', pageUri);
+      }
+    } catch (err) {
+      vscode.window.showWarningMessage(`ProxiPal: could not open ${page} (${err.message || err}).`);
     }
   }
 
   // Select the interpreter before the terminal (and any kernel) needs it.
   if (pythonPath) await selectPython(context, folder, pythonPath);
+
+  if (pageIsNotebook && config().get('runLandingPage')) {
+    try {
+      await vscode.commands.executeCommand('notebook.execute', pageUri);
+    } catch (_) {
+      // Kernel not available yet; the page tells the user to Run All.
+    }
+  }
 
   // One terminal in the project folder, with the ProxiPal Python active.
   if (config().get('openTerminalOnStartup')) {
@@ -179,9 +197,35 @@ async function openLayout(context) {
   }
 }
 
+// The landing page notebook is run on every open; keep its saved file free of
+// outputs so it never shows as changed in git (or blocks `git pull`).
+function stripLandingOutputsOnSave(e) {
+  const folder = workspaceFolder();
+  const page = config().get('landingPage');
+  if (!folder || !page || !page.toLowerCase().endsWith('.ipynb')) return;
+  if (e.notebook.uri.fsPath.toLowerCase() !== path.join(folder.uri.fsPath, page).toLowerCase()) return;
+  const edits = [];
+  e.notebook.getCells().forEach((cell, i) => {
+    if (cell.kind === vscode.NotebookCellKind.Code && cell.outputs.length) {
+      const data = new vscode.NotebookCellData(cell.kind, cell.document.getText(), cell.document.languageId);
+      data.metadata = cell.metadata;
+      data.outputs = [];
+      edits.push(vscode.NotebookEdit.replaceCells(new vscode.NotebookRange(i, i + 1), [data]));
+    }
+  });
+  if (edits.length) {
+    const we = new vscode.WorkspaceEdit();
+    we.set(e.notebook.uri, edits);
+    e.waitUntil(Promise.resolve(we));
+  }
+}
+
 // ---------------------------------------------------------------- activation
 
 function activate(context) {
+  if (vscode.workspace.onWillSaveNotebookDocument) {
+    context.subscriptions.push(vscode.workspace.onWillSaveNotebookDocument(stripLandingOutputsOnSave));
+  }
   const autoCollapse = (editors) => {
     if (!config().get('collapseCodeCellsOnOpen')) return;
     for (const editor of editors) {

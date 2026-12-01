@@ -10,3 +10,7 @@ __pycache__/
 
 # Personal AI response style (see AGENTS.md)
 ai_style.local.md
+
+# AI instructions switched on from the landing page (copies of ai/ProxiPal_AI_instructions.md)
+/AGENTS.md
+/CLAUDE.md

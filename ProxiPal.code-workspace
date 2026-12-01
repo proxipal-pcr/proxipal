@@ -7,7 +7,7 @@
 		{ "path": "." }
 	],
 	"settings": {
-		"proxipal.landingPage": "ProxiPal_Landing_Page.md",
+		"proxipal.landingPage": "ProxiPal_Landing_Page.ipynb",
 		"proxipal.landingNotebook": "app/python/ProxiPal_Report_v2_1.ipynb",
 		"proxipal.terminalFolder": ".",
 		"proxipal.openTerminalOnStartup": true,
@@ -27,7 +27,8 @@
 		"python-envs.terminal.autoActivationType": "off",
 		"jupyter.widgetScriptSources": ["jsdelivr.com", "unpkg.com"],
 
-		// AI chat (Copilot) reads AGENTS.md for ProxiPal context.
+		// AI chat (Copilot) reads AGENTS.md when the user switches the ProxiPal AI
+		// instructions on (landing page); off by default.
 		"chat.useAgentsMdFile": true,
 
 		"files.exclude": {

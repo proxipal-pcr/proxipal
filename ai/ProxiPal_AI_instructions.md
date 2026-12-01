@@ -2,6 +2,12 @@
 
 This file gives AI assistants (Copilot, Claude, and others) the context needed to help users explore and extend ProxiPal. It is written for the assistant, not for people.
 
+<!-- Source: ai/ProxiPal_AI_instructions.md. Users switch these instructions on
+from the landing page (ProxiPal_Landing_Page.ipynb), which copies this file to
+AGENTS.md in the project root, where AI tools read it. Edit this source, not
+the copy. -->
+
+
 ## 1. What ProxiPal is
 
 - A Python package for proximity ligation assay (PLA) qPCR development, validation and kit production: archiving and analysing qPCR data, standard curves and concentrations, QC monitoring, sample management, and reports.
@@ -22,7 +28,8 @@ This file gives AI assistants (Copilot, Claude, and others) the context needed t
 | `app/templates/` | Blank input templates (Excel). |
 | `app/exports/` | Outputs written by ProxiPal. |
 | `admin/` | Admin staging area (source copy, templates, notebooks, docs). May be permission-restricted. |
-| `ProxiPal_Landing_Page.md` | Orientation page for users. |
+| `ProxiPal_Landing_Page.ipynb` | Orientation and tools for users, including the switch for these AI instructions. |
+| `ai/` | Source of these instructions. `AGENTS.md`/`CLAUDE.md` in the root are copies made by the landing page switch. |
 | `proxipal_setup.py`, `requirements.txt` | Setup and dependencies. |
 | `installer/`, `tools/` | Windows installer, VS Code extension, maintenance scripts. Not analysis code. |
 
