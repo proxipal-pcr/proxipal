@@ -12,6 +12,10 @@
 		"proxipal.openChatOnStartup": true,
 		"proxipal.collapseCodeCellsOnOpen": true,
 
+		// Light theme for this workspace only (built into VS Code). Users can
+		// pick another with "Preferences: Color Theme".
+		"workbench.colorTheme": "Default Light Modern",
+
 		"terminal.integrated.cwd": "${workspaceFolder}",
 		// The ProxiPal extension activates the ProxiPal environment in the
 		// ProxiPal terminal itself. The Python extensions' own activation is
