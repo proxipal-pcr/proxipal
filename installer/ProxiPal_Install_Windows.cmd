@@ -7,8 +7,13 @@ setlocal
 set "PP_SELF=%~f0"
 powershell.exe -NoLogo -NoProfile -Command "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:PP_SELF))) %*"
 set "PP_EXIT=%ERRORLEVEL%"
+if defined PP_NOPAUSE exit /b %PP_EXIT%
+rem  Leave the window open at a prompt so the output can be scrolled back.
 echo.
-if not defined PP_NOPAUSE pause
+echo  Finished. Scroll up to review the output.
+echo  Close this window, or type EXIT, when you are done.
+echo.
+cmd /k
 exit /b %PP_EXIT%
 --------------------------------------------------------------------------- #>
 
