@@ -1,11 +1,16 @@
 // ProxiPal for VS Code
 // 1. Collapses code-cell inputs (not Markdown) in Jupyter notebooks.
 // 2. When a workspace sets "proxipal.landingNotebook", opens the ProxiPal
-//    layout: landing notebook, a terminal in the project, and the AI chat.
+//    layout: selects the ProxiPal Python, opens the landing notebook, a
+//    terminal in the project with that Python active, and the AI chat.
 const vscode = require('vscode');
 const path = require('path');
+const fs = require('fs');
 
 const TERMINAL_NAME = 'ProxiPal';
+// Notebooks can take several seconds to render while extensions load at
+// startup; collapsing is idempotent, so retry at increasing delays.
+const COLLAPSE_DELAYS_MS = [300, 1000, 2500, 5000];
 
 // ---------------------------------------------------------------- code cells
 
@@ -24,39 +29,99 @@ async function applyToCodeCells(editor, command) {
   await vscode.commands.executeCommand(command, { ranges, document: editor.notebook.uri });
 }
 
-// ---------------------------------------------------------------- layout
+// Collapse a notebook's code cells wherever it is (or becomes) visible.
+function collapseSoon(notebookUri) {
+  for (const delay of COLLAPSE_DELAYS_MS) {
+    setTimeout(() => {
+      const editor = vscode.window.visibleNotebookEditors.find(
+        (e) => e.notebook.uri.toString() === notebookUri.toString());
+      if (editor) applyToCodeCells(editor, 'notebook.cell.collapseCellInput').catch(() => {});
+    }, delay);
+  }
+}
+
+// ---------------------------------------------------------------- python
 
 function config() {
   return vscode.workspace.getConfiguration('proxipal');
 }
 
-function workspaceRoot() {
+function workspaceFolder() {
   const folders = vscode.workspace.workspaceFolders;
-  return folders && folders.length ? folders[0].uri.fsPath : undefined;
+  return folders && folders.length ? folders[0] : undefined;
 }
 
-async function openLayout() {
-  const root = workspaceRoot();
-  const landing = config().get('landingNotebook');
-  if (!root || !landing) return;
+// Python path the installer wrote to .vscode/settings.json, if it exists.
+function configuredPython(folder) {
+  const p = vscode.workspace.getConfiguration('python', folder.uri).get('defaultInterpreterPath');
+  return p && p !== 'python' && fs.existsSync(p) ? p : undefined;
+}
 
-  // Landing notebook in the main editor area.
+// Waits for the Python extension and, once per workspace, selects the
+// configured interpreter so VS Code doesn't start without one.
+async function selectPython(context, folder, pythonPath) {
+  const ext = vscode.extensions.getExtension('ms-python.python');
+  if (!ext) return;
+  try {
+    const api = await ext.activate();
+    if (!api || !api.environments || context.workspaceState.get('proxipal.pythonSelected')) return;
+    await api.environments.updateActiveEnvironmentPath(pythonPath, folder.uri);
+    await context.workspaceState.update('proxipal.pythonSelected', true);
+  } catch (err) {
+    console.warn('ProxiPal: could not select the Python interpreter:', err);
+  }
+}
+
+// Shell command that activates the environment containing pythonPath:
+// `conda activate` if conda is set up in the shell, otherwise put the
+// environment first on PATH (enough for python, pip and jupyter).
+function activationCommand(pythonPath) {
+  if (process.platform === 'win32') {
+    const env = path.dirname(pythonPath);
+    const q = (s) => `'${s.replace(/'/g, "''")}'`;
+    return `if (Get-Command conda -ErrorAction SilentlyContinue) { conda activate ${q(env)} } ` +
+      `else { $env:PATH = ${q(`${env};${env}\\Scripts;${env}\\Library\\bin;`)} + $env:PATH }`;
+  }
+  const env = path.dirname(path.dirname(pythonPath));
+  const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+  return `conda activate ${q(env)} 2>/dev/null || export PATH=${q(`${env}/bin`)}:"$PATH"`;
+}
+
+// ---------------------------------------------------------------- layout
+
+async function openLayout(context) {
+  const folder = workspaceFolder();
+  const landing = config().get('landingNotebook');
+  if (!folder || !landing) return;
+  const root = folder.uri.fsPath;
+  const pythonPath = configuredPython(folder);
+
+  // Landing notebook in the main editor area (first, so the window isn't
+  // empty while the Python extension loads).
   try {
     const uri = vscode.Uri.file(path.join(root, landing));
     const doc = await vscode.workspace.openNotebookDocument(uri);
     await vscode.window.showNotebookDocument(doc, { preview: false });
+    if (config().get('collapseCodeCellsOnOpen')) collapseSoon(uri);
   } catch (err) {
     vscode.window.showWarningMessage(`ProxiPal: could not open ${landing} (${err.message || err}).`);
   }
 
-  // One terminal in the project folder (the Python extension activates the
-  // selected environment in new terminals).
+  // Select the interpreter before the terminal (and any kernel) needs it.
+  if (pythonPath) await selectPython(context, folder, pythonPath);
+
+  // One terminal in the project folder, with the ProxiPal Python active.
   if (config().get('openTerminalOnStartup')) {
     let term = vscode.window.terminals.find((t) => t.name === TERMINAL_NAME);
     if (!term) {
       const cwd = path.join(root, config().get('terminalFolder') || '.');
-      term = vscode.window.createTerminal({ name: TERMINAL_NAME, cwd });
+      const options = { name: TERMINAL_NAME, cwd };
+      if (process.platform === 'win32') options.shellPath = 'powershell.exe';
+      term = vscode.window.createTerminal(options);
     }
+    // Also for a terminal VS Code restored from last session: its shell is
+    // new, and re-activating an already-active environment is harmless.
+    if (pythonPath) term.sendText(activationCommand(pythonPath));
     term.show(true); // keep focus on the notebook
   }
 
@@ -83,8 +148,7 @@ function activate(context) {
       const key = editor.notebook.uri.toString();
       if (handled.has(key) || editor.notebook.notebookType !== 'jupyter-notebook') continue;
       handled.add(key);
-      // Short delay so the notebook view has rendered before collapsing.
-      setTimeout(() => applyToCodeCells(editor, 'notebook.cell.collapseCellInput'), 300);
+      collapseSoon(editor.notebook.uri);
     }
   };
 
@@ -93,13 +157,13 @@ function activate(context) {
       applyToCodeCells(vscode.window.activeNotebookEditor, 'notebook.cell.collapseCellInput')),
     vscode.commands.registerCommand('proxipal.expandCodeCells', () =>
       applyToCodeCells(vscode.window.activeNotebookEditor, 'notebook.cell.expandCellInput')),
-    vscode.commands.registerCommand('proxipal.openLayout', openLayout),
+    vscode.commands.registerCommand('proxipal.openLayout', () => openLayout(context)),
     vscode.window.onDidChangeVisibleNotebookEditors(autoCollapse),
     vscode.workspace.onDidCloseNotebookDocument((nb) => handled.delete(nb.uri.toString()))
   );
 
   autoCollapse(vscode.window.visibleNotebookEditors);
-  openLayout();
+  openLayout(context);
 }
 
 function deactivate() {}
