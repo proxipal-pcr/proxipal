@@ -1,11 +1,13 @@
 {
 	// ProxiPal VS Code workspace: double-click to open ProxiPal in VS Code.
-	// The window layout (landing notebook, terminal, AI chat) is set up by the
-	// "ProxiPal for VS Code" extension (installer/vscode/proxipal-vscode.vsix).
+	// The window layout (landing page, landing notebook, terminal, AI chat) is
+	// set up by the "ProxiPal for VS Code" extension
+	// (installer/vscode/proxipal-vscode.vsix).
 	"folders": [
 		{ "path": "." }
 	],
 	"settings": {
+		"proxipal.landingPage": "ProxiPal_Landing_Page.md",
 		"proxipal.landingNotebook": "app/python/ProxiPal_Report_v2_1.ipynb",
 		"proxipal.terminalFolder": ".",
 		"proxipal.openTerminalOnStartup": true,
@@ -24,6 +26,9 @@
 		"python.terminal.activateEnvironment": false,
 		"python-envs.terminal.autoActivationType": "off",
 		"jupyter.widgetScriptSources": ["jsdelivr.com", "unpkg.com"],
+
+		// AI chat (Copilot) reads AGENTS.md for ProxiPal context.
+		"chat.useAgentsMdFile": true,
 
 		"files.exclude": {
 			"**/__pycache__": true,

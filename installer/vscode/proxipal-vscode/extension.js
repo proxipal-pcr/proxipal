@@ -1,7 +1,7 @@
 // ProxiPal for VS Code
 // 1. Collapses code-cell inputs (not Markdown) in Jupyter notebooks.
 // 2. When a workspace sets "proxipal.landingNotebook", opens the ProxiPal
-//    layout: selects the ProxiPal Python, opens the landing notebook, a
+//    layout: the landing notebook and landing page, the ProxiPal Python, a
 //    terminal in the project with that Python active, and the AI chat.
 const vscode = require('vscode');
 const path = require('path');
@@ -29,15 +29,28 @@ async function applyToCodeCells(editor, command) {
   await vscode.commands.executeCommand(command, { ranges, document: editor.notebook.uri });
 }
 
-// Collapse a notebook's code cells wherever it is (or becomes) visible.
+// Notebooks already auto-collapsed this session, so switching tabs doesn't
+// re-collapse cells the user has expanded.
+const handled = new Set();
+
+// Collapse a notebook's code cells once, when it is visible. A notebook that
+// stays hidden throughout (e.g. opened behind the landing page) is tried
+// again when it is first shown.
 function collapseSoon(notebookUri) {
-  for (const delay of COLLAPSE_DELAYS_MS) {
+  const key = notebookUri.toString();
+  if (handled.has(key)) return;
+  handled.add(key);
+  let seen = false;
+  COLLAPSE_DELAYS_MS.forEach((delay, i) => {
     setTimeout(() => {
-      const editor = vscode.window.visibleNotebookEditors.find(
-        (e) => e.notebook.uri.toString() === notebookUri.toString());
-      if (editor) applyToCodeCells(editor, 'notebook.cell.collapseCellInput').catch(() => {});
+      const editor = vscode.window.visibleNotebookEditors.find((e) => e.notebook.uri.toString() === key);
+      if (editor) {
+        seen = true;
+        applyToCodeCells(editor, 'notebook.cell.collapseCellInput').catch(() => {});
+      }
+      if (i === COLLAPSE_DELAYS_MS.length - 1 && !seen) handled.delete(key);
     }, delay);
-  }
+  });
 }
 
 // ---------------------------------------------------------------- python
@@ -123,6 +136,16 @@ async function openLayout(context) {
     vscode.window.showWarningMessage(`ProxiPal: could not open ${landing} (${err.message || err}).`);
   }
 
+  // Landing page, rendered, as the front tab (the notebook is one tab behind).
+  const page = config().get('landingPage');
+  if (page && fs.existsSync(path.join(root, page))) {
+    try {
+      await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(path.join(root, page)));
+    } catch (_) {
+      // Markdown preview unavailable; the notebook stays in front.
+    }
+  }
+
   // Select the interpreter before the terminal (and any kernel) needs it.
   if (pythonPath) await selectPython(context, folder, pythonPath);
 
@@ -159,17 +182,10 @@ async function openLayout(context) {
 // ---------------------------------------------------------------- activation
 
 function activate(context) {
-  // Notebooks already auto-collapsed this session, so switching tabs
-  // doesn't undo cells the user has expanded.
-  const handled = new Set();
-
   const autoCollapse = (editors) => {
     if (!config().get('collapseCodeCellsOnOpen')) return;
     for (const editor of editors) {
-      const key = editor.notebook.uri.toString();
-      if (handled.has(key) || editor.notebook.notebookType !== 'jupyter-notebook') continue;
-      handled.add(key);
-      collapseSoon(editor.notebook.uri);
+      if (editor.notebook.notebookType === 'jupyter-notebook') collapseSoon(editor.notebook.uri);
     }
   };
 

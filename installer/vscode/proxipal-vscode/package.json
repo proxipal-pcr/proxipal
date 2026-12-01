@@ -2,7 +2,7 @@
   "name": "proxipal-vscode",
   "displayName": "ProxiPal for VS Code",
   "description": "Collapses code cells (not Markdown) in Jupyter notebooks, and sets up the ProxiPal window layout when a ProxiPal workspace opens.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "proxipal",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/proxipal-pcr/proxipal" },
@@ -32,6 +32,11 @@
           "type": "string",
           "default": "",
           "description": "Notebook to open when this workspace opens, relative to the workspace folder. Empty: no ProxiPal layout."
+        },
+        "proxipal.landingPage": {
+          "type": "string",
+          "default": "",
+          "description": "Markdown page to show (rendered) in front of the landing notebook when this workspace opens, relative to the workspace folder."
         },
         "proxipal.terminalFolder": {
           "type": "string",
