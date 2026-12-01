@@ -530,6 +530,14 @@ def main(argv=None) -> int:
     if "ipykernel" not in missing:
         register_kernel()
 
+    # Step 6c: Refresh the function index that AI assistants use (AGENTS.md)
+    indexer = REPO_ROOT / "tools" / "make_function_index.py"
+    if proxipal_file.exists() and indexer.exists():
+        print("\n🗂️ Updating the AI function index")
+        result = subprocess.run([sys.executable, str(indexer), "--source", str(proxipal_file)],
+                                capture_output=True, text=True)
+        print(("✅ " if result.returncode == 0 else "⚠️ ") + (result.stdout or result.stderr).strip())
+
     # Step 7: Print next steps
     if install_failed:
         print("⚠️ Setup finished, but package installation failed (see above).")

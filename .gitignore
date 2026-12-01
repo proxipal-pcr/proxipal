@@ -7,3 +7,6 @@ __pycache__/
 
 # Machine-specific VS Code settings (written by the installer)
 .vscode/settings.json
+
+# Personal AI response style (see AGENTS.md)
+ai_style.local.md
