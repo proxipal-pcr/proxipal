@@ -9,11 +9,20 @@ This guide explains how to set up your environment safely and how to choose the 
 
 Instead of steps 1–3 below, you can let the installer do everything:
 
-1. Download [`installer/ProxiPal_Install_Windows.cmd`](https://github.com/proxipal-pcr/proxipal/raw/main/installer/ProxiPal_Install_Windows.cmd) (if it opens as text in your browser, right-click the link and choose **Save link as…**).
+1. Right-click this link and choose **Save link as…**: [`ProxiPal_Install_Windows.cmd`](https://raw.githubusercontent.com/proxipal-pcr/proxipal/main/installer/ProxiPal_Install_Windows.cmd).
+   Or open [`installer/ProxiPal_Install_Windows.cmd`](installer/ProxiPal_Install_Windows.cmd) on GitHub and click the **Download raw file** button (the download arrow at the top right of the file).
+   *Do not* use "Save link as…" on GitHub's normal file page: that saves the web page instead of the installer. The real file is about 35 KB; a file of several hundred KB is the web page.
 2. Double-click it. If Windows shows "Windows protected your PC", click **More info → Run anyway**.
-3. Enter an install folder and a mode (research is the default).
+3. Choose a mode (research is the default) and an install folder. The installer warns you about folders it doesn't recommend (inside OneDrive, very long paths) and lets you continue, choose another folder, or exit.
+4. Choose how you will work: your own editor / Jupyter, or VS Code (installed if needed, then opened with a ready-made ProxiPal workspace).
 
-The installer installs Miniforge (Python) and Git for your user if they are missing, creates a `proxipal-env` Python environment, clones ProxiPal into `<install folder>\proxipal-rm` (or `proxipal-dev`), and runs the setup script. No administrator rights are needed. If any step fails, it removes what it created and you can follow the steps below instead. A log is saved in your `%TEMP%` folder.
+The installer installs Miniforge (Python) and Git for your user if they are missing, creates a `proxipal-env` Python environment, clones ProxiPal into `<install folder>\proxipal-rm` (or `proxipal-dev`), and runs the setup script. No administrator rights are needed. A log is saved in your `%TEMP%` folder.
+
+**If something goes wrong:** the installer records everything it creates *before* creating it (in `%LOCALAPPDATA%\ProxiPal\installs`). If a step fails, it offers to remove what it created. If the installer was stopped part-way (window closed, or security software), run it again: it offers to clean up the unfinished install first.
+
+**Security software:** some organisations' security software blocks installers like this one. If that happens, use the conventional install (steps 1–3 below) instead, or ask your IT team to review the installer (see [For IT and security reviewers](#-for-it-and-security-reviewers)).
+
+**Uninstall:** double-click `Uninstall proxipal-rm.cmd` (or `Uninstall proxipal-dev.cmd`) next to your install. It deletes the install folder, including any data you added under `app\`, and removes the ProxiPal Python environment and Jupyter kernel unless another ProxiPal install still uses them. It asks before uninstalling Miniforge, Git or VS Code, and only offers to if the installer installed them.
 
 ---
 
@@ -249,6 +258,35 @@ Your data and runtime files are preserved.
 - Never enable push in a clone containing real data
 - Prefer clean clones for publication
 - `admin/` is always present; `app/` sits inside the clone, and research mode keeps it from being pushed
+
+---
+
+## 🛡️ For IT and security reviewers
+
+The Windows installer (`installer/ProxiPal_Install_Windows.cmd`) is a plain-text script: a short batch launcher followed by PowerShell, readable in any text editor. It needs **no administrator rights** and changes nothing outside the current user's profile and the install folder the user chooses.
+
+**Verify the file.** The SHA-256 checksum of each released installer file is in [`installer/SHA256SUMS.txt`](installer/SHA256SUMS.txt). To check a downloaded copy:
+
+```powershell
+Get-FileHash .\ProxiPal_Install_Windows.cmd -Algorithm SHA256
+```
+
+**What it downloads, and from where** (only what is missing on the computer):
+
+| Component | Source | Installed to |
+|---|---|---|
+| Miniforge (Python, conda-forge) | `github.com/conda-forge/miniforge` releases | `%USERPROFILE%\Miniforge3` |
+| Git for Windows | `github.com/git-for-windows/git` releases (per-user install) | `%LOCALAPPDATA%\Programs\Git` |
+| ProxiPal | `github.com/proxipal-pcr/proxipal` (git clone) | the folder the user chooses |
+| Python packages (`requirements.txt`) | PyPI (`pypi.org`) and conda-forge | `%USERPROFILE%\Miniforge3\envs\proxipal-env` |
+| VS Code (only if the user chooses VS Code) | `update.code.visualstudio.com` (per-user installer) | `%LOCALAPPDATA%\Programs\Microsoft VS Code` |
+| VS Code extensions (only if the user chooses VS Code) | VS Code Marketplace (`ms-python.python`, `ms-toolsai.jupyter`); the ProxiPal extension comes from this repository | `%USERPROFILE%\.vscode\extensions` |
+
+**Other changes it makes:** a Jupyter kernel definition in `%APPDATA%\jupyter\kernels\proxipal`; an install record in `%LOCALAPPDATA%\ProxiPal\installs`; an `Uninstall proxipal-rm.cmd` next to the install folder; a log in `%TEMP%`. Git push is disabled in research-mode installs.
+
+**How it runs:** double-clicking the `.cmd` starts `powershell.exe -NoProfile` and runs the PowerShell part of the same file. It does not change the execution policy, the registry (other than what the Miniforge, Git and VS Code per-user installers do themselves), the system `PATH`, or any system folder.
+
+To allow it on managed computers, IT can allow-list the file by its SHA-256 checksum, or users can follow the conventional install (steps 1–3), which uses only Python, pip and Git directly.
 
 ---
 
