@@ -73,7 +73,8 @@ if ($env:PP_UNINSTALL -eq '1') { $Uninstall = $true }
 if (-not $Target -and $env:PP_TARGET) { $Target = $env:PP_TARGET }
 
 $GuideUrl = 'https://github.com/proxipal-pcr/proxipal/blob/main/GETTING_STARTED.md'
-$LogFile = Join-Path $env:TEMP ('ProxiPal_install_{0:yyyyMMdd_HHmmss}.log' -f (Get-Date))
+$LogKind = if ($Uninstall) { 'uninstall' } else { 'install' }
+$LogFile = Join-Path $env:TEMP ('ProxiPal_{0}_{1:yyyyMMdd_HHmmss}.log' -f $LogKind, (Get-Date))
 $RecordDir = Join-Path $env:LOCALAPPDATA 'ProxiPal\installs'
 $script:Record = $null
 $script:RecordPath = $null
@@ -89,8 +90,11 @@ function Write-Warn([string]$Text) { Write-Host "    WARNING: $Text" -Foreground
 function Read-Answer([string]$Question, [string]$Default) {
     if ($Yes) { return $Default }
     $a = Read-Host "$Question"
-    if ([string]::IsNullOrWhiteSpace($a)) { return $Default }
-    return $a.Trim()
+    $result = if ([string]::IsNullOrWhiteSpace($a)) { $Default } else { $a.Trim() }
+    # The log doesn't capture typed answers, so repeat the answer used.
+    $shown = if ([string]::IsNullOrWhiteSpace($a)) { "$result (default)" } else { $result }
+    Write-Host "    (answer: $shown)" -ForegroundColor DarkGray
+    return $result
 }
 
 # Yes/no question; the question text shows the default, e.g. "[Y/n]".
@@ -112,7 +116,10 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$What) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $Exe @Arguments 2>&1 | ForEach-Object { Write-Host "    $_" }
+        # Drop Node.js deprecation notices that VS Code's 'code' command prints.
+        & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } |
+            Where-Object { $_ -notmatch 'DeprecationWarning|--trace-deprecation' } |
+            ForEach-Object { Write-Host "    $_" }
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = $old }
     if ($code -ne 0) { throw "$What failed (exit code $code)." }
@@ -670,6 +677,7 @@ function Uninstall-ProxiPal {
     if (Test-Path -LiteralPath $r.target) {
         Write-Warn "This permanently deletes $($r.target), including any data you added under app\ (data, samples, exports)."
         $a = if ($Yes) { 'DELETE' } else { Read-Host '    Type DELETE to confirm, or press Enter to cancel' }
+        Write-Host "    (answer: $a)" -ForegroundColor DarkGray
         if ($a -cne 'DELETE') { Write-Info 'Cancelled; nothing was changed.'; return 0 }
     }
     Invoke-Cleanup $r $sel.Path 'uninstall' $null
