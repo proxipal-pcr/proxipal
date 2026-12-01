@@ -349,6 +349,7 @@ function Install-ProxiPal {
     Write-Host ''
     Write-Host 'ProxiPal installer' -ForegroundColor Green
     Write-Host 'Sets up Python, Git and ProxiPal in your user profile. No admin rights needed.'
+    Write-Host 'At each question, press Enter to accept the answer shown in [brackets].'
     Write-Info "Log file: $LogFile"
 
     Resolve-OldInstalls
@@ -369,7 +370,8 @@ function Install-ProxiPal {
     $oneDrives = @($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer) | Where-Object { $_ }
     while ($true) {
         if (-not $InstallPath) {
-            $InstallPath = Read-Answer "    Install folder [$default]" $default
+            Write-Info "Suggested folder: $default"
+            $InstallPath = Read-Answer '    Press Enter to accept, or type a different folder path' $default
         }
         $InstallPath = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($InstallPath)).TrimEnd('\')
         $Target = Join-Path $InstallPath $folderName
@@ -539,7 +541,7 @@ function Install-ProxiPal {
         $Editor = if ($e.Trim() -eq '2') { 'vscode' } else { 'own' }
     }
     if ($Editor -eq 'vscode') {
-        if (Install-VSCodeRoute $Target $Python) { return 0 }
+        if (Install-VSCodeRoute $Target $Python $Conda) { return 0 }
         Write-Info 'Continuing without VS Code.'
     }
     Write-OwnEditorHelp $Target $EnvName $EnvDir
@@ -558,7 +560,7 @@ function Write-OwnEditorHelp([string]$Target, [string]$EnvName, [string]$EnvDir)
 
 # VS Code, its extensions and the workspace. A failure here undoes only the
 # VS Code items; ProxiPal stays installed.
-function Install-VSCodeRoute([string]$Target, [string]$Python) {
+function Install-VSCodeRoute([string]$Target, [string]$Python, [string]$Conda) {
     $script:Stage = 'vscode'
     $script:Record.status = 'vscode'
     Save-Record
@@ -605,7 +607,12 @@ function Install-VSCodeRoute([string]$Target, [string]$Python) {
         # ignored) and are removed with the install folder.
         $vsDir = Join-Path $Target '.vscode'
         if (-not (Test-Path $vsDir)) { New-Item -ItemType Directory -Path $vsDir | Out-Null }
-        $json = @{ 'python.defaultInterpreterPath' = $Python } | ConvertTo-Json
+        # condaPath: Miniforge is not on PATH, and VS Code's Python
+        # Environments extension only finds conda environments through conda.
+        $json = [ordered]@{
+            'python.defaultInterpreterPath' = $Python
+            'python.condaPath'              = $Conda
+        } | ConvertTo-Json
         [IO.File]::WriteAllText((Join-Path $vsDir 'settings.json'), $json, (New-Object Text.UTF8Encoding $false))
         $ws = Join-Path $Target 'ProxiPal.code-workspace'
         if (-not (Test-Path $ws)) { throw "Workspace file not found: $ws" }
