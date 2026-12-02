@@ -22,7 +22,7 @@ A log of reported problems, outstanding and fixed. When a user reports an error,
 
 - **Status:** fixed
 - **Reported:** 2026-12-02
-- **Fixed:** 2026-12-02 (`.gitattributes` rule `*.csv -text`)
+- **Fixed:** 2026-12-02, commit `e431a11` (`.gitattributes` rule `*.csv -text`)
 - **Symptoms:**
   - `KeyError: 'usr_std'` raised in `create_data_metatable` (`ProxiPal.py`, line `usr_std_list = meta_table['usr_std'].apply(...)`).
   - Reached from the "Link CSV & EDS data" cell of `ProxiPal_Report_v2_1.ipynb`.
