@@ -14,3 +14,18 @@ ai_style.local.md
 # AI instructions switched on from the landing page (copies of ai/ProxiPal_AI_instructions.md)
 /AGENTS.md
 /CLAUDE.md
+
+# Generated outputs
+app/exports/
+app/samples/exports/
+app/data/**/exports/
+*_rdmlLinReg.rdml
+
+# User research data: only the demo data is part of the repository
+app/data/*
+!app/data/241220_iPLA_NfLplasma_demo/
+!app/data/251110_iPLA_NfLplasma_demo2/
+!app/data/notation.txt
+app/samples/*
+!app/samples/250114_*_Clinical validation.*
+app/quality/*
