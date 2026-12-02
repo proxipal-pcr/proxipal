@@ -1,2 +1,6 @@
 # Windows batch files must keep CRLF line endings, including when downloaded raw from GitHub
 *.cmd -text
+
+# CSV files keep their exact bytes: no line-ending conversion.
+# Prevents CRLF inside quoted Excel header cells (e.g. "usr_<line break>std"), which breaks column names.
+*.csv -text
